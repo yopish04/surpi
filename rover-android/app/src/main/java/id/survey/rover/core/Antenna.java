@@ -28,7 +28,7 @@ public final class Antenna {
         if (Double.isNaN(measured)) throw new IllegalArgumentException("Isi tinggi antena");
         switch (method) {
             case SLANT_LINE:
-                if (r <= 0) throw new IllegalArgumentException("Ukur miring butuh jari-jari R dari model antena");
+                if (r <= 0) throw new IllegalArgumentException("Ukur miring butuh jari-jari R: pilih model antena (tambah di Perangkat → Antena)");
                 if (measured <= r) throw new IllegalArgumentException("Tinggi miring harus lebih besar dari jari-jari R");
                 return Math.sqrt(measured * measured - r * r) - h;
             case VERTICAL_LINE:
