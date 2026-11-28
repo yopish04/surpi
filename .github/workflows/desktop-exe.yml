@@ -1,0 +1,44 @@
+name: Konsol Drafter (Windows)
+
+on:
+  push:
+    paths: ['desktop/**', '.github/workflows/desktop-exe.yml']
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/desktop-exe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Uji (geodesi, base64, kalibrasi BM)
+        run: cargo test --release
+
+      - name: Build exe
+        run: |
+          cargo build --release
+          copy target\release\esurvey-desk.exe eSurveyDesk-${{ github.run_number }}.exe
+        shell: cmd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eSurveyDesk-Windows
+          path: desktop/eSurveyDesk-*.exe
+
+      - name: Lampirkan ke Release (hanya untuk tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/eSurveyDesk-*.exe

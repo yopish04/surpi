@@ -1,0 +1,125 @@
+# Sistem Survei Multi-Rover — Panduan
+
+Tiga bagian yang saling terhubung:
+
+| Bagian | Dipakai oleh | Isi |
+|---|---|---|
+| **Server** (Supabase, sudah aktif) | — | Pekerjaan, posisi live rover, titik ukur, desain stakeout, file, akun |
+| **Survey Rover** (APK Android, folder `rover-android`) | 6 surveyor di lapangan | Receiver Bluetooth semua merek + NTRIP, rekam titik, stakeout dari desain server |
+| **eSurvey Desk** (Windows, folder `app`) | Drafter / pemilik pekerjaan | Pantau rover live di peta, unduh titik, kirim desain & file, kelola akun |
+
+Tidak ada lagi receiver "Demo". Posisi hanya berasal dari receiver sungguhan di rover.
+
+```
+Receiver GNSS ──Bluetooth (NMEA ⇄ RTCM)── HP Android ──internet── Server ──internet── Desktop drafter
+                                              │
+                                    CORS / NTRIP caster
+```
+
+---
+
+## 1–2. Mendapatkan aplikasinya
+
+Cara termudah: unduh hasil build otomatis dari tab **Actions** (atau **Releases**) di GitHub, lihat README.
+
+- **Desktop:** jalankan `eSurveyDesk-….exe`. Buka tab **Server** → **Akun & Koneksi** → tempel token drafter →
+  **Hubungkan**.
+- **Rover:** salin `SurveyRover-….apk` ke 6 HP, pasang (izinkan "sumber tidak dikenal"). Android minimal 8.0.
+
+Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibuat dari desktop:
+**Server → Akun & Koneksi → Tambah akun**.
+
+## 3. Alur kerja
+
+**Drafter (desktop)**
+1. *Pekerjaan* → isi nama, pilih sistem koordinat (TM-3 BPN zona mis. 48.2, UTM, atau TM lain) → **Simpan**.
+2. *Desain Stakeout* → kirim titik desain dari file `Nama,N,E,Z,Kode` (CSV/TXT) atau dari titik
+   proyek lokal. Garis desain (as jalan, batas) dibuat dari urutan nama titik desain.
+3. *File* → unggah gambar desain (PDF/DXF/foto, maks 8 MB) untuk dibuka surveyor.
+4. *Pantau Live* → tabel dan peta semua rover (hijau = Fixed, oranye = Float, merah = lainnya,
+   abu-abu = offline > 15 detik), titik ukur, dan titik desain.
+5. *Titik Ukur* → semua titik dari semua rover, termasuk selisih stakeout dN/dE/dZ.
+   **Simpan CSV**, atau **Masukkan ke proyek lokal** untuk diolah dengan menu Tools.
+
+**Surveyor (HP)**
+1. *Setelan* → tempel token rover → **Cek token** → **Pilih pekerjaan dari server**.
+2. Pasangkan receiver di pengaturan Bluetooth HP. Lalu *Koneksi* → pilih receiver → **Hubungkan receiver**.
+3. *Koneksi* → isi caster NTRIP (alamat, port, mountpoint, user, password) → **Mulai NTRIP**.
+   Tombol **Ambil daftar mountpoint** membaca sourcetable caster.
+   Lewati langkah ini bila receiver sudah dapat koreksi sendiri (radio base / modem internal).
+4. *Ukur* → **REKAM TITIK**. Titik hanya tersimpan bila semua epoch memenuhi syarat
+   (default: Fixed, 5 epoch, HRMS ≤ 3 cm, VRMS ≤ 5 cm, PDOP ≤ 4, ≥ 7 satelit, umur koreksi ≤ 10 s).
+   Satu epoch gagal → hitungan mulai lagi.
+5. *Stakeout* → pilih titik desain (atau **terdekat**) → ikuti Utara/Selatan, Timur/Barat, Gali/Timbun
+   → **Rekam hasil stakeout**. Mode garis menampilkan STA dan offset Kanan/Kiri.
+6. Tanpa sinyal pun titik aman: disimpan di HP dan diunggah otomatis saat internet kembali
+   (status "n titik menunggu upload"). Titik yang sama tidak akan masuk dua kali.
+
+## 4. Pengaturan receiver (semua merek)
+
+Aplikasi membaca NMEA 0183 standar dari port Bluetooth receiver:
+
+| Kalimat | Wajib | Dipakai untuk |
+|---|---|---|
+| GGA | **ya** | posisi, solusi Fixed/Float, jumlah satelit, umur koreksi, tinggi |
+| GST | disarankan | HRMS / VRMS (tanpa GST, syarat HRMS/VRMS tidak bisa dicek) |
+| GSA | disarankan | PDOP |
+| GSV | opsional | jumlah satelit terlihat |
+
+Atur output 1 Hz di port Bluetooth lewat web UI atau aplikasi bawaan receiver. Untuk receiver yang
+bisa diatur dengan perintah teks, isi perintahnya di *Koneksi > Perintah awal*; perintah dikirim
+setiap kali tersambung. Koreksi RTCM dari NTRIP dikirim ke port yang sama.
+**Isi tinggi antena 0 di receiver**, karena tinggi antena dikurangi oleh aplikasi.
+
+Tinggi (Z) bisa diambil dari tiga sumber, mengikuti pola menu *Geoid File* di SurPad:
+
+| Sumber | Keterangan |
+|---|---|
+| **File geoid di aplikasi** | EGM96 wilayah Indonesia sudah tertanam (diambil dari EGM96.ggf di APK SurPad). File lain bisa dipasang manual: **.ggf** (format SurPad/Trimble), **.gtx** (mis. INAGeoid2020), atau teks **bujur lintang N** |
+| MSL dari receiver | Memakai geoid di dalam receiver (umumnya EGM96/EGM2008) |
+| Tinggi elipsoid | Tanpa geoid |
+
+Interpolasi: Bilinear, Quadratic, Bi Cubic Spline. Diuji pada EGM96: selisih terhadap nilai uji resmi NGA
+adalah 4,2 cm (bilinear), 0,7 cm (quadratic), dan 0,0 cm (bicubic spline).
+
+**Cara memasang file geoid:**
+- *Drafter (disarankan):* tab **File**, unggah file geoid → tab **Pekerjaan**, buka *Ubah* → *Tinggi & geoid* → pilih
+  "File geoid pekerjaan" → **Simpan**. Ke-6 rover mengunduh dan memakai file itu sendiri.
+- *Di HP saja:* **Setelan → Tinggi & geoid → Impor file geoid dari HP** atau **Ambil file geoid dari server**.
+  Setelan HP hanya dipakai bila pekerjaan tidak mengatur tinggi.
+
+**Kalibrasi tinggi ke BM:** rover mengukur BM dengan nama yang sama (mis. BM01). Drafter mengisi tinggi resmi BM di
+*Pekerjaan → Ubah → Kalibrasi tinggi ke BM lokal* → **Hitung kalibrasi** → periksa residu → **Simpan pekerjaan**.
+Satu atau dua BM memberi geser tetap; tiga BM atau lebih juga kemiringan Utara/Timur. Sebaiknya 4 BM atau lebih,
+karena dengan tepat 3 BM residunya selalu nol dan tidak bisa menunjukkan BM yang salah.
+
+## 5. Keamanan data
+
+- Tabel database tertutup. Aplikasi hanya bisa memanggil fungsi server, dan setiap fungsi memeriksa
+  token. Rover tidak bisa menghapus apa pun atau membuat akun. Token salah atau dinonaktifkan langsung ditolak
+  (sudah diuji).
+- Tombol hapus di desktop baru muncul setelah kotak "Izinkan tombol hapus" dicentang.
+- Project Supabase gratis bisa dijeda bila lama tidak dipakai. Aktifkan lagi dari dashboard Supabase
+  bila aplikasi tiba-tiba tidak bisa terhubung.
+
+## 6. Status dan yang belum
+
+Sudah diuji di sini:
+- fungsi server: alur penuh rover → server → drafter, penolakan token, titik ganda;
+- inti rover (NMEA, NTRIP Rev1 & Rev2 terhadap caster tiruan, rata-rata epoch, proyeksi TM-3/UTM
+  yang hasilnya sama persis dengan kode desktop, stakeout titik dan garis): 25 uji lulus;
+- modul geoid (baca .ggf/.gtx/teks, 3 mode interpolasi) dan kalibrasi BM: 17 uji lulus, termasuk membaca
+  semua file .ggf dari APK SurPad;
+- seluruh kode Android lolos pemeriksaan tipe;
+- kode desktop lolos pemeriksaan sintaks, dan fungsi base64 untuk file teruji.
+
+Sudah diuji di komputer Windows sungguhan: build konsol drafter, masuk sebagai drafter, membuat
+pekerjaan, mengirim desain, dan memantau rover live dari server.
+
+**Belum diuji:** APK di HP dan koneksi Bluetooth ke receiver sungguhan serta ke caster CORS sungguhan.
+
+Belum dibuat (tahap berikutnya):
+- file INAGeoid2020 / EGM2008 sendiri (fiturnya sudah ada; filenya perlu Anda unduh dari BIG / NGA lalu diunggah);
+- lokalisasi horizontal (4/7 parameter) di rover;
+- koneksi USB/serial;
+- peta latar (citra satelit) di desktop.
