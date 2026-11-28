@@ -302,7 +302,10 @@ impl App {
             .code_rows
             .iter()
             .filter(|c| !c.0.trim().is_empty())
-            .map(|c| json!({ "code": c.0.trim(), "desc": c.1.trim(), "geom": ["point", "line", "polygon"][c.2.min(2)] }))
+            .map(|c| {
+                let geom = ["point", "line", "polygon"][c.2.min(2)];
+                json!({ "code": c.0.trim(), "desc": c.1.trim(), "geom": geom })
+            })
             .collect();
         if !codes.is_empty() {
             v["codes"] = Value::Array(codes);
