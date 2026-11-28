@@ -66,6 +66,12 @@ final class Demo {
                 mp.put(demoPt("CP" + (i + 1), "titik ikat", g0[0] + o[0] + sn + noise[i][0], g0[1] + o[1] + se + noise[i][1], 12.150 + 0.01 * cp[i] - 0.21 + 0.004 * i, "point", ""));
             }
             eng.demoSeed(mp);
+            if (eng.antennaModels().isEmpty()) {
+                // screenshot example only: made-up numbers, clearly named so nobody takes them for factory data
+                eng.saveAntennaModel(null, new JSONObject().put("name", "CONTOH (bukan data pabrik)").put("external", false)
+                        .put("r", 0.077).put("h", 0.038).put("l1", 0.054).put("l2", 0.045));
+                eng.s.baseAntMethod = 1; eng.s.baseAntMeasured = 1.523; eng.s.baseAntModel = "CONTOH (bukan data pabrik)";
+            }
             if (eng.basemapName().isEmpty()) {
                 // a small site plan as the base map: road edges, kerb, buildings, a culvert
                 id.survey.rover.core.Dxf.Writer w = new id.survey.rover.core.Dxf.Writer(0.8);

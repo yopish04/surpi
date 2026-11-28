@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.UUID;
 
+import id.survey.rover.core.Antenna;
 import id.survey.rover.core.Averager;
 import id.survey.rover.core.Dxf;
 import id.survey.rover.core.Geo;
@@ -62,7 +63,13 @@ public final class Engine {
         public int ntripPort = 2101;
         public boolean ntripAuto = false;
         public double antHeight = 1.8;       // vertical, ground mark to antenna reference point (ARP), m
-        public double antPco = 0.0;          // ARP to L1 phase centre, m (from the antenna table)
+        public double antPco = 0.0;          // ARP to L1 phase centre, m (from the antenna model)
+        public int antMethod = 0;            // Antenna.VERTICAL_ARP / SLANT_LINE / VERTICAL_LINE
+        public double antMeasured = 1.8;     // what was measured in the field, m
+        public String antModel = "";         // antenna model name, "" = none (R = H = L1 = 0)
+        public int baseAntMethod = 1;        // tripod antenna (base and static): slant by default
+        public double baseAntMeasured = 1.5;
+        public String baseAntModel = "";
         public int heightMode = H_RECEIVER;  // used when the job does not set the heights
         public String geoidFile = "";        // "" = built-in EGM96 Indonesia, else a file in files/geoid/
         public int geoidInterp = 2;          // 0 bilinear, 1 quadratic, 2 bicubic spline
@@ -167,6 +174,12 @@ public final class Engine {
         s.ntripAuto = prefs.getBoolean("ntripAuto", false);
         s.antHeight = pf("antHeight", 1.8f);
         s.antPco = pf("antPco", 0f);
+        s.antMethod = prefs.getInt("antMethod", 0);
+        s.antMeasured = pf("antMeasured", (float) s.antHeight);
+        s.antModel = prefs.getString("antModel", "");
+        s.baseAntMethod = prefs.getInt("baseAntMethod", 1);
+        s.baseAntMeasured = pf("baseAntMeasured", 1.5f);
+        s.baseAntModel = prefs.getString("baseAntModel", "");
         s.heightMode = prefs.getInt("heightMode", prefs.getBoolean("heightMsl", true) ? H_RECEIVER : H_ELLIPSOID);
         s.geoidFile = prefs.getString("geoidFile", "");
         s.geoidInterp = prefs.getInt("geoidInterp", 2);
@@ -204,7 +217,9 @@ public final class Engine {
                 .putString("btMac", s.btMac).putString("btName", s.btName).putString("initCommands", s.initCommands)
                 .putString("ntripHost", s.ntripHost).putInt("ntripPort", s.ntripPort).putString("ntripMount", s.ntripMount)
                 .putString("ntripUser", s.ntripUser).putString("ntripPass", s.ntripPass).putBoolean("ntripAuto", s.ntripAuto)
-                .putFloat("antHeight", (float) s.antHeight).putFloat("antPco", (float) s.antPco).putInt("heightMode", s.heightMode).putString("geoidFile", s.geoidFile).putInt("geoidInterp", s.geoidInterp)
+                .putFloat("antHeight", (float) s.antHeight).putFloat("antPco", (float) s.antPco)
+                .putInt("antMethod", s.antMethod).putFloat("antMeasured", (float) s.antMeasured).putString("antModel", s.antModel)
+                .putInt("baseAntMethod", s.baseAntMethod).putFloat("baseAntMeasured", (float) s.baseAntMeasured).putString("baseAntModel", s.baseAntModel).putInt("heightMode", s.heightMode).putString("geoidFile", s.geoidFile).putInt("geoidInterp", s.geoidInterp)
                 .putFloat("stakeTol", (float) s.stakeTol).putString("pointPrefix", s.pointPrefix).putInt("nextIndex", s.nextIndex)
                 .putBoolean("fixedOnly", s.lim.fixedOnly).putFloat("maxHrms", (float) s.lim.maxHrms).putFloat("maxVrms", (float) s.lim.maxVrms)
                 .putFloat("maxPdop", (float) s.lim.maxPdop).putInt("minSats", s.lim.minSats).putFloat("maxAge", (float) s.lim.maxAge)
@@ -375,7 +390,7 @@ public final class Engine {
     }
 
     /** Start a static session: switch on raw output (u-blox / Unicore) and write every byte from the receiver to a file. */
-    public String startRaw(String point, double antH) {
+    public String startRaw(String point, double antH, String antText) {
         String err = null;
         if (s.rxProfile == 1) err = sendUbx(Ubx.staticRaw(s.rxPort, true, s.rxRate), "data mentah RAWX/SFRBX");
         else if (s.rxProfile == 2) err = sendLines(Unicore.staticRaw(true, s.rxRate), "data mentah RTCM MSM7");
@@ -388,7 +403,7 @@ public final class Engine {
                 rawFile = new File(rawDir(), nm);
                 raw = new java.io.BufferedOutputStream(new FileOutputStream(rawFile), 65536);
                 rawStart = System.currentTimeMillis(); rawBytes = 0;
-                JSONObject meta = new JSONObject().put("point", point).put("antenna_height", antH).put("receiver", RX_PROFILES[s.rxProfile])
+                JSONObject meta = new JSONObject().put("point", point).put("antenna_height_arp", antH).put("antenna", antText).put("receiver", RX_PROFILES[s.rxProfile])
                         .put("start", isoNow()).put("job", s.jobName);
                 try (FileOutputStream o = new FileOutputStream(new File(rawDir(), nm + ".json"))) { o.write(meta.toString(1).getBytes(StandardCharsets.UTF_8)); }
             } catch (Exception e) { raw = null; return "Tidak bisa membuat file: " + e.getMessage(); }
@@ -972,6 +987,65 @@ public final class Engine {
         return sb.toString();
     }
 
+    // ---------- antenna models and height ----------
+    /** Antenna models of this phone: {name, external, r, h, l1, l2} in metres. */
+    public synchronized List<JSONObject> antennaModels() {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray a = readArray(file("antennas.json"));
+        for (int i = 0; i < a.length(); i++) out.add(a.optJSONObject(i));
+        return out;
+    }
+
+    public synchronized JSONObject antennaModel(String name) {
+        if (name == null || name.isEmpty()) return null;
+        for (JSONObject m : antennaModels()) if (name.equals(m.optString("name"))) return m;
+        return null;
+    }
+
+    public synchronized void saveAntennaModel(String oldName, JSONObject m) {
+        JSONArray a = readArray(file("antennas.json")), keep = new JSONArray();
+        for (int i = 0; i < a.length(); i++) {
+            String n = a.optJSONObject(i).optString("name");
+            if (!n.equals(oldName) && !n.equals(m.optString("name"))) keep.put(a.optJSONObject(i));
+        }
+        keep.put(m);
+        writeArray(file("antennas.json"), keep);
+        if (oldName != null && oldName.equals(s.antModel)) s.antModel = m.optString("name");
+        if (oldName != null && oldName.equals(s.baseAntModel)) s.baseAntModel = m.optString("name");
+        save();
+    }
+
+    public synchronized void removeAntennaModel(String name) {
+        JSONArray a = readArray(file("antennas.json")), keep = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!name.equals(a.optJSONObject(i).optString("name"))) keep.put(a.optJSONObject(i));
+        writeArray(file("antennas.json"), keep);
+        if (name.equals(s.antModel)) s.antModel = "";
+        if (name.equals(s.baseAntModel)) s.baseAntModel = "";
+        save();
+    }
+
+    /** {ARP height, L1 phase centre height} for a measurement with a model (null = none). */
+    public double[] antennaHeights(int method, double measured, String model) {
+        JSONObject m = antennaModel(model);
+        double r = m == null ? 0 : m.optDouble("r", 0), h = m == null ? 0 : m.optDouble("h", 0), l1 = m == null ? 0 : m.optDouble("l1", 0);
+        double arp = Antenna.arp(method, measured, r, h);
+        return new double[]{arp, arp + l1};
+    }
+
+    /** Set the antenna in use: what was measured, how, and the model; recomputes the ARP height and the L1 offset. */
+    public synchronized void setAntenna(int method, double measured, String model) {
+        double[] hh = antennaHeights(method, measured, model);   // throws on bad input
+        JSONObject m = antennaModel(model);
+        s.antMethod = method; s.antMeasured = measured; s.antModel = model == null ? "" : model;
+        s.antHeight = hh[0]; s.antPco = m == null ? 0 : m.optDouble("l1", 0);
+        save();
+    }
+
+    public String antennaText() {
+        return String.format(Locale.US, "%s %.3f → ARP %.3f m · pusat fase %.3f m%s", Antenna.SHORT[Math.max(0, Math.min(2, s.antMethod))],
+                s.antMeasured, s.antHeight, s.antHeight + s.antPco, s.antModel.isEmpty() ? "" : " · " + s.antModel);
+    }
+
     // ---------- code library ----------
     static final String[][] DEFAULT_CODES = {
             {"PATOK", "Patok / titik kontrol", "point"}, {"BM", "Benchmark", "point"}, {"AS_JLN", "As jalan", "line"},
@@ -1264,7 +1338,8 @@ public final class Engine {
             p.put("n_raw", raw[0]).put("e_raw", raw[1]);
             p.put("n", ne[0]).put("e", ne[1]).put("z", z).put("z_raw", hh.zRaw).put("geoid_n", num(hh.geoidN)).put("height_src", hh.src);
             p.put("lat", r.lat).put("lon", r.lon).put("h", r.h - s.antHeight - s.antPco);
-            p.put("ant_height", s.antHeight);
+            p.put("ant_height", s.antHeight).put("ant_method", Antenna.SHORT[Math.max(0, Math.min(2, s.antMethod))])
+             .put("ant_measured", s.antMeasured).put("ant_model", s.antModel).put("ant_pco", s.antPco);
             p.put("solution", r.quality).put("hrms", num(r.hrms)).put("vrms", num(r.vrms)).put("pdop", num(r.pdop));
             p.put("sats", r.sats).put("epochs", r.epochs);
             p.put("sd_n", r.sdN).put("sd_e", r.sdE).put("sd_h", r.sdH);

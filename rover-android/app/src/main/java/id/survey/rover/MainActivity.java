@@ -727,16 +727,97 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Antenna input: how it was measured, the value, the model; shows the ARP and phase-centre heights live. */
+    private final class AntForm {
+        final Spinner method, model;
+        final EditText measured;
+        final List<String> names = new ArrayList<>();
+
+        AntForm(String title, int m, double v, String mdl) {
+            section(title);
+            method = spinner(java.util.Arrays.asList(id.survey.rover.core.Antenna.METHODS), m);
+            measured = edit("Tinggi yang diukur (m)", fmt(v), NUM);
+            names.add("");
+            List<String> labels = new ArrayList<>();
+            labels.add("Tanpa model (R, H, L1 = 0)");
+            for (JSONObject x : eng.antennaModels()) {
+                names.add(x.optString("name"));
+                labels.add(x.optString("name") + (x.optBoolean("external") ? "  (antena eksternal)" : "  (antena internal)"));
+            }
+            text("Model antena", 12, MUTED, false);
+            model = spinner(labels, Math.max(0, names.indexOf(mdl)));
+            TextView out = liveText(14, BLUE, true);
+            live.add(() -> {
+                try {
+                    double[] h = eng.antennaHeights(m(), num(measured, Double.NaN), model());
+                    out.setText(String.format(Locale.US, "Tinggi ARP %.4f m · pusat fase L1 %.4f m", h[0], h[1]));
+                    out.setTextColor(BLUE);
+                } catch (IllegalArgumentException x) { out.setText(x.getMessage()); out.setTextColor(RED); }
+            });
+        }
+
+        int m() { return method.getSelectedItemPosition(); }
+        double v() { return num(measured, Double.NaN); }
+        String model() { int i = model.getSelectedItemPosition(); return i <= 0 || i >= names.size() ? "" : names.get(i); }
+        /** ARP height, or throws with a message. */
+        double arp() { return eng.antennaHeights(m(), v(), model())[0]; }
+    }
+
     private void pageAntenna() {
-        EditText ant = edit("Tinggi antena vertikal ke ARP (m)", String.valueOf(eng.s.antHeight), NUM);
-        EditText pco = edit("Offset ARP ke pusat fase L1 (m); 0 bila receiver sudah memperhitungkannya", String.valueOf(eng.s.antPco), NUM);
-        text("Isi tinggi antena 0 di receiver sendiri agar tidak dikurangi dua kali.", 13, ORANGE, false);
+        text("Tinggi antena rover (tongkat). Tinggi ARP = dasar receiver; pusat fase = ARP + L1 dari model antena. Tinggi titik = posisi receiver − pusat fase.", 13, MUTED, false);
+        AntForm f = new AntForm("Cara ukur dan model", eng.s.antMethod, eng.s.antMeasured, eng.s.antModel);
+        text("Bila receiver sudah diisi tinggi antena lewat Web UI/aplikasi bawaannya, isi 0 di receiver agar tidak dikurangi dua kali.", 13, ORANGE, false);
+        section("Stakeout");
         EditText tol = edit("Toleransi stakeout (m)", String.valueOf(eng.s.stakeTol), NUM);
         button("Simpan", GREEN, v -> {
-            eng.s.antHeight = num(ant, 1.8); eng.s.antPco = num(pco, 0); eng.s.stakeTol = num(tol, 0.02);
-            eng.save(); toast("Tersimpan");
+            try { eng.setAntenna(f.m(), f.v(), f.model()); } catch (IllegalArgumentException x) { toast(x.getMessage()); return; }
+            eng.s.stakeTol = num(tol, 0.02); eng.save();
+            toast("Tersimpan · " + eng.antennaText());
         });
+        section("Model antena di HP ini (ketuk untuk ubah/hapus)");
+        text("Angka R, H, L1, L2 ada di manual receiver/antena. R = jari-jari ke garis ukur; H = tinggi garis ukur di atas dasar (ARP); L1/L2 = pusat fase di atas ARP.", 12.5f, MUTED, false);
+        List<JSONObject> ms = eng.antennaModels();
+        if (ms.isEmpty()) text("Belum ada model.", 14, MUTED, false);
+        for (JSONObject m : ms) {
+            TextView t = text(String.format(Locale.US, "%s  (%s)\nR %.1f · H %.1f · L1 %.1f · L2 %.1f mm", m.optString("name"), m.optBoolean("external") ? "eksternal" : "internal",
+                    m.optDouble("r") * 1000, m.optDouble("h") * 1000, m.optDouble("l1") * 1000, m.optDouble("l2") * 1000), 14, INK, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setPadding(0, dp(6), 0, dp(6));
+            t.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(m.optString("name")).setItems(new String[]{"Ubah", "Hapus"}, (d, w) -> {
+                if (w == 0) antennaDialog(m); else { eng.removeAntennaModel(m.optString("name")); render(); }
+            }).show());
+        }
+        button("Tambah model antena", BLUE, v -> antennaDialog(null));
     }
+
+    private void antennaDialog(JSONObject old) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        LinearLayout saved = content;
+        content = box;
+        EditText nm = edit("Nama model (mis. E800 internal, HX-CSX601A)", old == null ? "" : old.optString("name"), TXT);
+        CheckBox ext = check("Antena eksternal", old != null && old.optBoolean("external"));
+        LinearLayout r1 = row();
+        EditText r = inlineEdit(r1, "R (mm)", old == null ? "" : fmt(round1(old.optDouble("r") * 1000)), NUM, 1);
+        EditText h = inlineEdit(r1, " H (mm)", old == null ? "" : fmt(round1(old.optDouble("h") * 1000)), NUM, 1);
+        LinearLayout r2 = row();
+        EditText l1 = inlineEdit(r2, "L1 (mm)", old == null ? "" : fmt(round1(old.optDouble("l1") * 1000)), NUM, 1);
+        EditText l2 = inlineEdit(r2, " L2 (mm)", old == null ? "" : fmt(round1(old.optDouble("l2") * 1000)), NUM, 1);
+        content = saved;
+        new AlertDialog.Builder(this).setTitle(old == null ? "Model antena baru" : "Ubah model antena").setView(box)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    String n = nm.getText().toString().trim();
+                    if (n.isEmpty()) { toast("Isi nama model"); return; }
+                    try {
+                        eng.saveAntennaModel(old == null ? null : old.optString("name"), new JSONObject().put("name", n).put("external", ext.isChecked())
+                                .put("r", num(r, 0) / 1000).put("h", num(h, 0) / 1000).put("l1", num(l1, 0) / 1000).put("l2", num(l2, 0) / 1000));
+                    } catch (Exception x) { toast(x.getMessage()); }
+                    render();
+                }).setNegativeButton("Batal", null).show();
+    }
+
+    private static double round1(double v) { return Math.round(v * 10) / 10.0; }
 
     // ---- Survei settings ----
     private void pageLimits() {
@@ -1014,7 +1095,7 @@ public class MainActivity extends Activity {
         final boolean demoAuto = Demo.allowed(this) && getIntent() != null && getIntent().getBooleanExtra("autodemo", false);
 
         LinearLayout r2 = row();
-        EditText ant = inlineEdit(r2, "Tinggi antena", String.format(Locale.US, "%.3f", eng.s.antHeight), NUM, 1);
+        EditText ant = inlineEdit(r2, "Tinggi (" + id.survey.rover.core.Antenna.SHORT[Math.max(0, Math.min(2, eng.s.antMethod))] + ")", fmt(eng.s.antMeasured), NUM, 1);
         TextView rec = new TextView(this);
         rec.setTextSize(13); rec.setTextColor(ORANGE);
         rec.setPadding(dp(8), 0, 0, 0);
@@ -1069,7 +1150,8 @@ public class MainActivity extends Activity {
         recBtn.setOnClickListener(v -> {
             if (eng.autoOn()) { eng.stopAuto(); btnUi.run(); return; }
             if (eng.s.jobId.isEmpty()) toast("Belum pilih pekerjaan: titik disimpan di HP saja");
-            eng.s.antHeight = num(ant, eng.s.antHeight);
+            try { eng.setAntenna(eng.s.antMethod, num(ant, eng.s.antMeasured), eng.s.antModel); }
+            catch (IllegalArgumentException x) { toast(x.getMessage() + " (atur di Perangkat → Antena)"); return; }
             int g = type.getCheckedRadioButtonId() - 100;
             String geom = g == 1 ? "line" : g == 2 ? "polygon" : "point";
             String fn = g == 0 ? "" : feat.getText().toString().trim();
@@ -1220,7 +1302,6 @@ public class MainActivity extends Activity {
         EditText lo = inlineEdit(r3, " Bujur", "", TXT, 1);
         LinearLayout r4 = row();
         EditText hg = inlineEdit(r4, "Tinggi elipsoid titik (m)", "", NUM, 1);
-        EditText ah = inlineEdit(r4, " Tinggi antena", fmt(eng.s.antHeight), NUM, 0.8f);
         pick.setOnClickListener(v -> {
             List<String> names = eng.pointNames();
             if (names.isEmpty()) { toast("Belum ada titik"); return; }
@@ -1236,7 +1317,8 @@ public class MainActivity extends Activity {
                 if (Double.isNaN(gn)) toast("N geoid tidak tersedia: isi tinggi elipsoid sendiri");
             }).show();
         });
-        text("Tinggi elipsoid titik = elevasi + N geoid (diisi otomatis bila titik punya elevasi). Receiver memakai posisi antena = titik + tinggi antena.", 12.5f, MUTED, false);
+        text("Tinggi elipsoid titik = elevasi + N geoid (diisi otomatis bila titik punya elevasi). Receiver diberi posisi ARP = titik + tinggi ARP antena (sesuai standar RTCM 1005).", 12.5f, MUTED, false);
+        AntForm baf = new AntForm("Antena base di tripod", eng.s.baseAntMethod, eng.s.baseAntMeasured, eng.s.baseAntModel);
         button("Jadikan Base: koordinat tetap", ORANGE, v -> {
             read.run();
             double lat, lon;
@@ -1244,7 +1326,10 @@ public class MainActivity extends Activity {
             catch (Exception x) { toast("Isi lintang dan bujur"); return; }
             double h = num(hg, Double.NaN);
             if (Double.isNaN(h)) { toast("Isi tinggi elipsoid titik"); return; }
-            double arp = h + num(ah, 0);
+            double arpH;
+            try { arpH = baf.arp(); } catch (IllegalArgumentException x) { toast(x.getMessage()); return; }
+            eng.s.baseAntMethod = baf.m(); eng.s.baseAntMeasured = baf.v(); eng.s.baseAntModel = baf.model(); eng.save();
+            double arp = h + arpH;
             final double fLat = lat, fLon = lon;
             background(null, () -> eng.applyBaseFixed(fLat, fLon, arp), r -> report.accept((String) r));
         });
@@ -1296,14 +1381,17 @@ public class MainActivity extends Activity {
     private void pageRawLog() {
         text("Merekam data mentah receiver ke file di HP untuk pengolahan statik (post-processing). u-blox: RAWX/SFRBX (.ubx); Unicore: RTCM MSM7 (.rtcm3); merek lain: semua data yang dikirim receiver (atur output mentahnya lewat aplikasi bawaan). Ubah ke RINEX dengan RTKLIB (gratis, open source): convbin lalu olah di RTKPOST.", 13, MUTED, false);
         TextView prof = text("Receiver: " + Engine.RX_PROFILES[eng.s.rxProfile] + " (ubah di Mode Receiver)", 13.5f, BLUE, false);
-        LinearLayout r = row();
-        EditText pt = inlineEdit(r, "Nama titik", "", TXT, 1);
-        EditText ah = inlineEdit(r, " Tinggi antena", fmt(eng.s.antHeight), NUM, 0.8f);
+        EditText pt = edit("Nama titik", "", TXT);
+        AntForm saf = new AntForm("Antena di tripod", eng.s.baseAntMethod, eng.s.baseAntMeasured, eng.s.baseAntModel);
         TextView st = liveText(15, INK, true);
         live.add(() -> { st.setText(eng.rawState()); st.setTextColor(eng.rawOn() ? GREEN : INK); });
         button("Mulai rekam", GREEN, v -> {
             if (eng.rawOn()) { toast("Sedang merekam"); return; }
-            background(null, () -> eng.startRaw(pt.getText().toString(), num(ah, eng.s.antHeight)), res -> toast(res == null ? "Mulai merekam" : (String) res));
+            double arpH;
+            try { arpH = saf.arp(); } catch (IllegalArgumentException x) { toast(x.getMessage()); return; }
+            eng.s.baseAntMethod = saf.m(); eng.s.baseAntMeasured = saf.v(); eng.s.baseAntModel = saf.model(); eng.save();
+            String antTxt = String.format(Locale.US, "%s %.3f → ARP %.4f (%s)", id.survey.rover.core.Antenna.SHORT[saf.m()], saf.v(), arpH, saf.model().isEmpty() ? "tanpa model" : saf.model());
+            background(null, () -> eng.startRaw(pt.getText().toString(), arpH, antTxt), res -> toast(res == null ? "Mulai merekam" : (String) res));
         });
         button("Berhenti", RED, v -> background(null, () -> { eng.stopRaw(); return null; }, res -> render()));
         section("File rekaman (ketuk untuk simpan/hapus)");

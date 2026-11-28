@@ -294,6 +294,16 @@ public class CoreTest {
             List<String[]> rcR2 = RxCheck.check(new HashMap<>(), rcNow, null, 3000, 0, null);
             ok(rcR2.size() == 1 && rcR2.get(0)[0].equals("MASALAH") && rcR2.get(0)[1].contains("biner format pabrik"), "cek receiver: data biner pabrik tanpa NMEA");
         }
+        // ---- antenna height ----
+        {
+            double an1 = Antenna.arp(Antenna.SLANT_LINE, 1.523, 0.077, 0.038);
+            double an2 = Antenna.arp(Antenna.VERTICAL_LINE, 1.521, 0.077, 0.038);
+            ok(Math.abs(an1 - (Math.sqrt(1.523 * 1.523 - 0.077 * 0.077) - 0.038)) < 1e-12 && Math.abs(an1 - 1.483052) < 1e-6
+                    && Math.abs(an2 - 1.483) < 1e-12 && Antenna.arp(Antenna.VERTICAL_ARP, 1.8, 0.077, 0.038) == 1.8, "antena: tegak / miring / garis ukur ke ARP");
+            boolean threw = false;
+            try { Antenna.arp(Antenna.SLANT_LINE, 1.5, 0, 0); } catch (IllegalArgumentException e) { threw = true; }
+            ok(threw, "antena: ukur miring tanpa R ditolak");
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

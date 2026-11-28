@@ -46,6 +46,8 @@ shot 24-cogo-tikungan   6 --es screen COGO --ei tool 18 --ez cogodemo true
 shot 25-pustaka-kode    4 --es screen CODES
 shot 27-cek-data-receiver 10 --es screen RXCHECK
 shot 28-panduan-merek   4 --es screen BRANDS
+shot 29-antena          5 --es screen ANTENNA
+shot 30-rekam-statik    5 --es screen RAWLOG
 
 # --- receiver test: virtual u-blox F9P + NTRIP caster on the build machine (pyubx2 / pyrtcm) ---
 : > /tmp/vr_log.txt; : > /tmp/caster_log.txt

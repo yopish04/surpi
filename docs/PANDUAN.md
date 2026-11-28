@@ -102,6 +102,12 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
     (umur koreksi), dan apakah receiver malah mengirim data biner format pabrik. **Panduan Merek** berisi langkah
     mengatur tiap merek lewat Web UI / aplikasi bawaannya dan tombol membuka Web UI receiver.
 
+20. **Tinggi antena** (*Perangkat → Antena*): pilih cara ukur — tegak ke dasar receiver (ARP, tongkat), miring ke garis
+    ukur (tripod), atau tegak ke garis ukur — dan model antena (R, H, L1, L2 dari manual; internal atau eksternal,
+    bisa ditambah sendiri). Aplikasi menghitung tinggi ARP = √(miring² − R²) − H dan pusat fase = ARP + L1.
+    Base (koordinat tetap) dan Rekam Statik punya pengaturan antena tripod sendiri; posisi yang dikirim ke receiver
+    base adalah ARP (standar RTCM 1005).
+
 Pengujian receiver: semua 77 kunci konfigurasi u-blox dicocokkan otomatis dengan pustaka open-source **pyubx2**
 di setiap build (pengujian ini menemukan dan memperbaiki 4 nomor kunci posisi base yang salah). Di emulator,
 aplikasi disambungkan ke receiver u-blox tiruan (pyubx2/pyrtcm) dan caster tiruan: perintah survey-in diterima,
