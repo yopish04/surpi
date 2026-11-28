@@ -11,7 +11,7 @@ sleep 8
 shot() { adb exec-out screencap -p > "$OUT/rover-$1.png"; echo "saved $1"; }
 
 # The app refreshes every 0.5 s, so uiautomator never sees an idle screen: tap the bottom tabs by position.
-# Pixel 4 profile: 1080 x 2280, tab bar centre at y = 2082.
+# (edit: rerun) Pixel 4 profile: 1080 x 2280, tab bar centre at y = 2082.
 tab() {
   case "$1" in
     Koneksi) x=108 ;; Ukur) x=324 ;; Stakeout) x=539 ;; Data) x=756 ;; Setelan) x=971 ;;

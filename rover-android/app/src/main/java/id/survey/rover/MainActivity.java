@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
     private Engine eng;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout content;
+    private ScrollView scroller;
     private TextView statusBar;
     private final List<Runnable> live = new ArrayList<>();
     private int tab = 0;
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
         root.addView(statusBar);
 
         ScrollView sv = new ScrollView(this);
+        scroller = sv;
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(12), dp(8), dp(12), dp(24));
@@ -234,6 +236,7 @@ public class MainActivity extends Activity {
         tab = t;
         live.clear();
         content.removeAllViews();
+        scroller.scrollTo(0, 0);   // every tab opens at its top
         switch (t) {
             case 0: tabConnect(); break;
             case 1: tabSurvey(); break;
