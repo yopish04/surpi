@@ -16,15 +16,21 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -45,75 +51,113 @@ import id.survey.rover.core.Geoid;
 import id.survey.rover.core.Nmea;
 import id.survey.rover.core.NtripClient;
 
-/** All screens of the rover app, built in code (no layout files to keep in sync). */
+/**
+ * The rover app, laid out like a field controller: dark title bar with the receiver status,
+ * a grid of round icons per tab (Proyek / Perangkat / Survei / Alat), and full-screen map
+ * pages for point survey and stakeout. Built in code (no layout files).
+ */
 public class MainActivity extends Activity {
 
+    enum S {
+        MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT,
+        CONNECT, NTRIP, GPS, CMD, ANTENNA,
+        SURVEY, STAKE, STAKE_LINE, LIMITS, HEIGHT,
+        T_INVERSE, T_CONVERT, T_GEOID
+    }
+
     private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4;
-    private static final int BLUE = Color.rgb(0x1F, 0x6F, 0xD1), GREEN = Color.rgb(0x1E, 0x8E, 0x3E),
-            RED = Color.rgb(0xD0, 0x30, 0x30), ORANGE = Color.rgb(0xE6, 0x7E, 0x00), DARK = Color.rgb(0x33, 0x33, 0x33);
+    private static final int TITLE = 0xFF333333, TITLE_TEXT = 0xFFE5E9EC, PAGE = 0xFFF2F3F5, INK = 0xFF323232,
+            BLUE = 0xFF436EEE, GREEN = 0xFF1E8E3E, RED = 0xFFD03030, ORANGE = 0xFFE08A00, MUTED = 0xFF70747A, LINE = 0xFFC9CACB;
 
     private Engine eng;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private LinearLayout content;
-    private ScrollView scroller;
-    private TextView statusBar;
     private final List<Runnable> live = new ArrayList<>();
+    private final ArrayList<S> stack = new ArrayList<>();
     private int tab = 0;
+
+    private TextView titleText, backBtn;
+    private StatusView status;
+    private FrameLayout body;
+    private LinearLayout tabBar;
+    private LinearLayout content;          // where the form helpers add views
+    private SiteMapView map;
     private byte[] pendingFile;
+    private String stakeTarget, stakeLine;
 
-    // stakeout selection
-    private String stakeTarget = null;
-    private String stakeLine = null;
-    private boolean stakeLineMode = false;
-
+    // ---------------- set-up ----------------
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         eng = Engine.get(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 21) getWindow().setStatusBarColor(0xFF222222);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
 
-        statusBar = new TextView(this);
-        statusBar.setBackgroundColor(DARK);
-        statusBar.setTextColor(Color.WHITE);
-        statusBar.setPadding(dp(10), dp(6), dp(10), dp(6));
-        statusBar.setTextSize(13);
-        statusBar.setTypeface(Typeface.MONOSPACE);
-        root.addView(statusBar);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(TITLE);
+        backBtn = new TextView(this);
+        backBtn.setText("‹");
+        backBtn.setTextColor(Color.WHITE);
+        backBtn.setTextSize(34);
+        backBtn.setGravity(Gravity.CENTER);
+        backBtn.setOnClickListener(v -> back());
+        bar.addView(backBtn, new LinearLayout.LayoutParams(dp(44), -1));
+        titleText = new TextView(this);
+        titleText.setTextColor(TITLE_TEXT);
+        titleText.setTextSize(17);
+        titleText.setSingleLine(true);
+        titleText.setEllipsize(TextUtils.TruncateAt.END);
+        titleText.setPadding(dp(6), 0, dp(4), 0);
+        bar.addView(titleText, new LinearLayout.LayoutParams(0, -2, 1));
+        status = new StatusView(this, eng);
+        status.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_UP) open(status.leftHalf(ev.getX()) ? S.CONNECT : S.GPS);
+            return true;
+        });
+        bar.addView(status, new LinearLayout.LayoutParams(dp(212), -1));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, dp(56)));
+        View shadow = new View(this);
+        shadow.setBackgroundColor(LINE);
+        root.addView(shadow, new LinearLayout.LayoutParams(-1, dp(2)));
 
-        ScrollView sv = new ScrollView(this);
-        scroller = sv;
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(12), dp(8), dp(12), dp(24));
-        sv.addView(content);
-        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setBackgroundColor(Color.rgb(0xF2, 0xF3, 0xF5));
-        String[] names = {"Koneksi", "Ukur", "Stakeout", "Data", "Setelan"};
-        for (int i = 0; i < names.length; i++) {
-            final int t = i;
-            Button bt = new Button(this);
-            bt.setText(names[i]);
-            bt.setAllCaps(false);
-            bt.setTextSize(12);
-            bt.setOnClickListener(v -> show(t));
-            tabs.addView(bt, new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        root.addView(tabs);
+        tabBar = new LinearLayout(this);
+        tabBar.setBackgroundColor(TITLE);
+        root.addView(tabBar, new LinearLayout.LayoutParams(-1, dp(62)));
         setContentView(root);
 
         askPermissions();
-        show(eng.s.token.isEmpty() ? 4 : 0);
+        stack.add(S.MAIN);
+        Intent in = getIntent();
+        String start = in == null ? null : in.getStringExtra("screen");
+        if (in != null && in.getBooleanExtra("demo", false)) Demo.start(this, eng);   // debug builds only
+        if (in != null && Demo.allowed(this)) {
+            tab = Math.max(0, Math.min(3, in.getIntExtra("tab", 0)));
+            stakeTarget = in.getStringExtra("target");
+            stakeLine = in.getStringExtra("line");
+        }
+        render();
+        if (start != null && Demo.allowed(this)) {
+            try { open(S.valueOf(start)); } catch (IllegalArgumentException ignored) {}
+        } else if (eng.s.token.isEmpty()) open(S.ACCOUNT);
         ui.post(tick);
     }
 
     @Override protected void onDestroy() { ui.removeCallbacks(tick); super.onDestroy(); }
 
+    @Override public void onBackPressed() {
+        if (stack.size() > 1) back(); else super.onBackPressed();
+    }
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            updateStatusBar();
+            status.invalidate();
             for (Runnable r : live) r.run();
             ui.postDelayed(this, 500);
         }
@@ -121,12 +165,8 @@ public class MainActivity extends Activity {
 
     private void askPermissions() {
         List<String> need = new ArrayList<>();
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.BLUETOOTH_CONNECT);
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
-        }
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.BLUETOOTH_CONNECT);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
         if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), REQ_PERM);
     }
 
@@ -134,8 +174,162 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
 
-    // ---------------- helpers ----------------
-    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+    // ---------------- navigation ----------------
+    private void open(S s) { stack.add(s); render(); }
+    private void back() { if (stack.size() > 1) { stack.remove(stack.size() - 1); render(); } }
+    private S screen() { return stack.get(stack.size() - 1); }
+
+    private static String titleOf(S s) {
+        switch (s) {
+            case JOB: return "Pekerjaan";
+            case POINTS: return "Titik Ukur";
+            case FILES: return "File dari Drafter";
+            case ACCOUNT: return "Akun Rover";
+            case ABOUT: return "Tentang";
+            case CONNECT: return "Koneksi Receiver";
+            case NTRIP: return "CORS / NTRIP";
+            case GPS: return "Status GPS";
+            case CMD: return "Perintah Receiver";
+            case ANTENNA: return "Antena";
+            case SURVEY: return "Ukur Titik";
+            case STAKE: return "Stakeout Titik";
+            case STAKE_LINE: return "Stakeout Garis";
+            case LIMITS: return "Syarat Rekam";
+            case HEIGHT: return "Tinggi & Geoid";
+            case T_INVERSE: return "Inverse";
+            case T_CONVERT: return "Konversi Koordinat";
+            case T_GEOID: return "Cek Geoid";
+            default: return "";
+        }
+    }
+
+    private void render() {
+        live.clear();
+        body.removeAllViews();
+        map = null;
+        S s = screen();
+        boolean main = s == S.MAIN;
+        backBtn.setVisibility(main ? View.GONE : View.VISIBLE);
+        tabBar.setVisibility(main ? View.VISIBLE : View.GONE);
+        titleText.setText(main ? (eng.s.jobName.isEmpty() ? "Survey Rover" : eng.s.jobName) : titleOf(s));
+        titleText.setTextSize(main ? 16 : 19);
+        switch (s) {
+            case MAIN: mainMenu(); break;
+            case SURVEY: survey(); break;
+            case STAKE: stake(false); break;
+            case STAKE_LINE: stake(true); break;
+            default: form(s); break;
+        }
+    }
+
+    // ---------------- main menu: icon grid + bottom tabs ----------------
+    private static final class Item {
+        final String label; final Icons.G g; final int[] color; final Runnable go;
+        Item(String l, Icons.G g, int[] c, Runnable go) { label = l; this.g = g; color = c; this.go = go; }
+    }
+
+    private List<Item> items(int t) {
+        List<Item> l = new ArrayList<>();
+        switch (t) {
+            case 0:
+                l.add(new Item("Pekerjaan", Icons.G.FOLDER, Icons.ORANGE, () -> open(S.JOB)));
+                l.add(new Item("Titik Ukur", Icons.G.POINTS, Icons.BLUE, () -> open(S.POINTS)));
+                l.add(new Item("Ekspor CSV", Icons.G.EXPORT, Icons.BLUE, this::exportCsv));
+                l.add(new Item("File dari Drafter", Icons.G.FILE, Icons.BLUE, () -> open(S.FILES)));
+                l.add(new Item("Sinkron Sekarang", Icons.G.SYNC, Icons.BLUE, this::syncNow));
+                l.add(new Item("Akun Rover", Icons.G.KEY, Icons.BLUE, () -> open(S.ACCOUNT)));
+                l.add(new Item("Tentang", Icons.G.INFO, Icons.GRAY, () -> open(S.ABOUT)));
+                break;
+            case 1:
+                l.add(new Item("Koneksi Receiver", Icons.G.RECEIVER, Icons.GRAY, () -> open(S.CONNECT)));
+                l.add(new Item("CORS / NTRIP", Icons.G.NTRIP, Icons.BLUE, () -> open(S.NTRIP)));
+                l.add(new Item("Status GPS", Icons.G.SAT, Icons.BLUE, () -> open(S.GPS)));
+                l.add(new Item("Perintah Receiver", Icons.G.CMD, Icons.BLUE, () -> open(S.CMD)));
+                l.add(new Item("Antena", Icons.G.ANTENNA, Icons.BLUE, () -> open(S.ANTENNA)));
+                break;
+            case 2:
+                l.add(new Item("Ukur Titik", Icons.G.PIN, Icons.BLUE, () -> open(S.SURVEY)));
+                l.add(new Item("Stakeout Titik", Icons.G.STAKE, Icons.BLUE, () -> open(S.STAKE)));
+                l.add(new Item("Stakeout Garis", Icons.G.LINE, Icons.BLUE, () -> open(S.STAKE_LINE)));
+                l.add(new Item("Syarat Rekam", Icons.G.CHECKLIST, Icons.BLUE, () -> open(S.LIMITS)));
+                l.add(new Item("Tinggi & Geoid", Icons.G.GEOID, Icons.BLUE, () -> open(S.HEIGHT)));
+                break;
+            default:
+                l.add(new Item("Inverse", Icons.G.INVERSE, Icons.BLUE, () -> open(S.T_INVERSE)));
+                l.add(new Item("Konversi Koordinat", Icons.G.CONVERT, Icons.BLUE, () -> open(S.T_CONVERT)));
+                l.add(new Item("Cek Geoid", Icons.G.GEOID, Icons.BLUE, () -> open(S.T_GEOID)));
+                break;
+        }
+        return l;
+    }
+
+    private void mainMenu() {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Color.WHITE);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(6), dp(14), dp(6), dp(14));
+        sv.addView(grid);
+        body.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        int cols = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density > 600 ? 5 : 3;
+        List<Item> its = items(tab);
+        LinearLayout row = null;
+        for (int i = 0; i < its.size(); i++) {
+            if (i % cols == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                grid.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            final Item it = its.get(i);
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(dp(4), dp(10), dp(4), dp(12));
+            cell.setOnClickListener(v -> it.go.run());
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(Icons.badge(it.g, it.color));
+            cell.addView(iv, new LinearLayout.LayoutParams(dp(62), dp(62)));
+            TextView tv = new TextView(this);
+            tv.setText(it.label);
+            tv.setTextColor(INK);
+            tv.setTextSize(13.5f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setMaxLines(2);
+            tv.setPadding(0, dp(8), 0, 0);
+            cell.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+            row.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        if (row != null) for (int k = its.size() % cols; k != 0 && k < cols; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        buildTabs();
+    }
+
+    private void buildTabs() {
+        tabBar.removeAllViews();
+        String[] names = {"Proyek", "Perangkat", "Survei", "Alat"};
+        Icons.G[] gl = {Icons.G.PROJECT_TAB, Icons.G.DEVICE_TAB, Icons.G.SURVEY_TAB, Icons.G.TOOLS_TAB};
+        for (int i = 0; i < names.length; i++) {
+            final int t = i;
+            int col = t == tab ? 0xFF4F8AFF : Color.WHITE;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setOnClickListener(v -> { tab = t; render(); });
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(Icons.glyph(gl[i], col));
+            cell.addView(iv, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            TextView tv = new TextView(this);
+            tv.setText(names[i]);
+            tv.setTextColor(col);
+            tv.setTextSize(12.5f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, dp(3), 0, 0);
+            cell.addView(tv);
+            tabBar.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+    }
+
+    // ---------------- small helpers ----------------
+    private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
     private TextView text(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
@@ -147,8 +341,8 @@ public class MainActivity extends Activity {
     }
 
     private TextView section(String s) {
-        TextView t = text(s, 15, BLUE, true);
-        t.setPadding(0, dp(14), 0, dp(4));
+        TextView t = text(s, 13, MUTED, false);
+        t.setPadding(0, dp(16), 0, dp(4));
         return t;
     }
 
@@ -159,10 +353,11 @@ public class MainActivity extends Activity {
     }
 
     private EditText edit(String label, String value, int type) {
-        text(label, 12, Color.GRAY, false);
+        text(label, 12, MUTED, false);
         EditText e = new EditText(this);
         e.setText(value);
         e.setInputType(type);
+        e.setTextColor(INK);
         e.setSingleLine(type != (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE));
         content.addView(e);
         return e;
@@ -172,14 +367,20 @@ public class MainActivity extends Activity {
     private static final int INT = InputType.TYPE_CLASS_NUMBER;
     private static final int TXT = InputType.TYPE_CLASS_TEXT;
 
-    private Button button(String label, int color, View.OnClickListener l) {
+    private Button styled(String label, int color) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setTextSize(15);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(color);
+        return b;
+    }
+
+    private Button button(String label, int color, View.OnClickListener l) {
+        Button b = styled(label, color);
         b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46));
         lp.setMargins(0, dp(6), 0, dp(6));
         content.addView(b, lp);
         return b;
@@ -187,9 +388,22 @@ public class MainActivity extends Activity {
 
     private CheckBox check(String label, boolean v) {
         CheckBox c = new CheckBox(this);
-        c.setText(label); c.setChecked(v);
+        c.setText(label); c.setChecked(v); c.setTextColor(INK);
         content.addView(c);
         return c;
+    }
+
+    private void valueRow(String label, String value) {
+        LinearLayout r = new LinearLayout(this);
+        r.setPadding(0, dp(7), 0, dp(7));
+        TextView a = new TextView(this); a.setText(label); a.setTextColor(MUTED); a.setTextSize(14);
+        TextView b = new TextView(this); b.setText(value); b.setTextColor(INK); b.setTextSize(15); b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.END);
+        r.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(b, new LinearLayout.LayoutParams(0, -2, 1.3f));
+        content.addView(r);
+        View l = new View(this); l.setBackgroundColor(0xFFE6E8EB);
+        content.addView(l, new LinearLayout.LayoutParams(-1, 1));
     }
 
     private static double num(EditText e, double dflt) {
@@ -220,277 +434,86 @@ public class MainActivity extends Activity {
     private static String f3(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.3f", v); }
     private static String f1(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.1f", v); }
 
-    private void updateStatusBar() {
-        Nmea.Fix f = eng.nmea.snapshot();
-        boolean fresh = System.currentTimeMillis() - f.ggaAtMs < 3000;
-        String sol = fresh ? Nmea.qualityLabel(f.quality) : (eng.bt.isConnected() ? "Tanpa data" : "Receiver off");
-        String ntrip = eng.ntrip.isConnected() ? "NTRIP ✓" : (eng.ntrip.isRunning() ? "NTRIP …" : "NTRIP -");
-        statusBar.setText(String.format(Locale.US, "%-8s Sat %2d/%2d  H %s V %s  PDOP %s  Age %s\n%s   %s   %s",
-                sol, f.satsUsed, f.satsInView, f3(f.hrms), f3(f.vrms), f1(f.pdop), f1(f.age),
-                ntrip, eng.syncState(), eng.s.jobName.isEmpty() ? "Belum pilih pekerjaan" : eng.s.jobName));
-        int c = !fresh ? Color.rgb(0x55, 0x55, 0x55) : f.quality == Nmea.Q_FIXED ? GREEN : f.quality == Nmea.Q_FLOAT ? ORANGE : RED;
-        statusBar.setBackgroundColor(c);
-    }
-
-    private void show(int t) {
-        tab = t;
-        live.clear();
-        content.removeAllViews();
-        scroller.scrollTo(0, 0);   // every tab opens at its top
-        switch (t) {
-            case 0: tabConnect(); break;
-            case 1: tabSurvey(); break;
-            case 2: tabStakeout(); break;
-            case 3: tabData(); break;
-            default: tabSettings(); break;
+    // ---------------- form pages ----------------
+    private void form(S s) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Color.WHITE);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(6), dp(16), dp(28));
+        sv.addView(content);
+        body.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        switch (s) {
+            case JOB: pageJob(); break;
+            case POINTS: pagePoints(); break;
+            case FILES: pageFiles(); break;
+            case ACCOUNT: pageAccount(); break;
+            case ABOUT: pageAbout(); break;
+            case CONNECT: pageConnect(); break;
+            case NTRIP: pageNtrip(); break;
+            case GPS: pageGps(); break;
+            case CMD: pageCmd(); break;
+            case ANTENNA: pageAntenna(); break;
+            case LIMITS: pageLimits(); break;
+            case HEIGHT: pageHeight(); break;
+            case T_INVERSE: pageInverse(); break;
+            case T_CONVERT: pageConvert(); break;
+            case T_GEOID: pageGeoidTool(); break;
+            default: break;
         }
     }
 
-    // ---------------- Koneksi ----------------
-    @SuppressLint("MissingPermission")
-    private void tabConnect() {
-        section("Receiver GNSS (Bluetooth, semua merek)");
-        text("Pasangkan (pair) receiver di Pengaturan Bluetooth HP dulu, lalu pilih di sini. Atur receiver agar mengirim NMEA GGA (wajib), GST, GSA dan GSV 1 Hz di port Bluetooth.", 12, Color.DKGRAY, false);
-        final List<String> macs = new ArrayList<>();
-        final List<String> labels = new ArrayList<>();
-        if (btAllowed()) {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            if (ad != null) {
-                try {
-                    Set<BluetoothDevice> bonded = ad.getBondedDevices();
-                    for (BluetoothDevice d : bonded) {
-                        String n = d.getName() == null ? d.getAddress() : d.getName();
-                        macs.add(d.getAddress());
-                        labels.add(n + "  (" + d.getAddress() + ")");
-                    }
-                } catch (SecurityException ignored) {}
-            } else {
-                text("HP ini tidak punya Bluetooth.", 13, RED, true);
-            }
-        } else {
-            button("Beri izin Bluetooth", BLUE, v -> askPermissions());
-        }
-        final Spinner sp = new Spinner(this);
-        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
-        int sel = macs.indexOf(eng.s.btMac);
-        if (sel >= 0) sp.setSelection(sel);
-        content.addView(sp);
-        button("Hubungkan receiver", GREEN, v -> {
-            int i = sp.getSelectedItemPosition();
-            if (i < 0 || i >= macs.size()) { toast("Belum ada receiver yang dipasangkan"); return; }
-            RoverService.start(this);
-            String lbl = labels.get(i);
-            eng.connectReceiver(macs.get(i), lbl.substring(0, lbl.lastIndexOf("  (")));
-        });
-        button("Putuskan", RED, v -> eng.disconnectReceiver());
-        TextView st = liveText(13, DARK, true);
-        live.add(() -> st.setText(eng.btState() + String.format(Locale.US, "\nMasuk %d B · Keluar %d B · NMEA OK %d / rusak %d",
-                eng.bt.bytesIn(), eng.bt.bytesOut(), eng.nmea.goodCount(), eng.nmea.badCount())));
-
-        EditText init = edit("Perintah awal ke receiver saat terhubung (opsional, satu per baris, sesuai merek)",
-                eng.s.initCommands, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        init.setMinLines(2);
-        button("Simpan & kirim perintah", BLUE, v -> {
-            eng.s.initCommands = init.getText().toString(); eng.save();
-            new Thread(eng::sendInitCommands).start();
-        });
-
-        section("Koreksi RTK lewat internet (NTRIP)");
-        text("Isi akun CORS (InaCORS BIG, CORS BPN, atau base sendiri). Kosongkan bila receiver sudah mendapat koreksi sendiri (radio / modem internal).", 12, Color.DKGRAY, false);
-        EditText host = edit("Alamat caster", eng.s.ntripHost, TXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText port = edit("Port", String.valueOf(eng.s.ntripPort), INT);
-        EditText mount = edit("Mountpoint", eng.s.ntripMount, TXT);
-        EditText user = edit("Username", eng.s.ntripUser, TXT);
-        EditText pass = edit("Password", eng.s.ntripPass, TXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        CheckBox auto = check("Sambungkan NTRIP otomatis saat aplikasi dibuka", eng.s.ntripAuto);
-        Runnable saveNtrip = () -> {
-            eng.s.ntripHost = host.getText().toString().trim();
-            eng.s.ntripPort = inum(port, 2101);
-            eng.s.ntripMount = mount.getText().toString().trim();
-            eng.s.ntripUser = user.getText().toString().trim();
-            eng.s.ntripPass = pass.getText().toString();
-            eng.s.ntripAuto = auto.isChecked();
-            eng.save();
-        };
-        button("Ambil daftar mountpoint", BLUE, v -> {
-            saveNtrip.run();
-            background("Mengambil sourcetable…", () -> NtripClient.sourceTable(eng.s.ntripHost, eng.s.ntripPort, eng.s.ntripUser, eng.s.ntripPass), r -> {
-                @SuppressWarnings("unchecked") List<NtripClient.Mount> ms = (List<NtripClient.Mount>) r;
-                if (ms.isEmpty()) { toast("Caster tidak mengirim daftar mountpoint"); return; }
-                String[] items = new String[ms.size()];
-                for (int i = 0; i < ms.size(); i++) items[i] = ms.get(i).toString();
-                new AlertDialog.Builder(this).setTitle("Pilih mountpoint").setItems(items, (d, w) -> {
-                    mount.setText(ms.get(w).name);
-                    saveNtrip.run();
-                }).show();
-            });
-        });
-        button("Mulai NTRIP", GREEN, v -> { saveNtrip.run(); RoverService.start(this); eng.startNtrip(); });
-        button("Hentikan NTRIP", RED, v -> eng.stopNtrip());
-        TextView nt = liveText(13, DARK, true);
-        live.add(() -> {
-            long ago = eng.ntrip.lastDataMs() == 0 ? -1 : (System.currentTimeMillis() - eng.ntrip.lastDataMs()) / 1000;
-            nt.setText(eng.ntrip.status() + String.format(Locale.US, "\nDiterima %d B%s", eng.ntrip.bytesReceived(),
-                    ago < 0 ? "" : " · data terakhir " + ago + " s lalu"));
-        });
-        if (eng.s.ntripAuto && !eng.ntrip.isRunning() && !eng.s.ntripHost.isEmpty()) eng.startNtrip();
+    // ---- Proyek ----
+    private void pageJob() {
+        section("Pekerjaan aktif");
+        TextView job = text(eng.s.jobName.isEmpty() ? "Belum dipilih" : eng.s.jobName, 17, INK, true);
+        TextView cs = text(eng.proj().name + "  ·  " + eng.designPoints().size() + " titik desain, " + eng.designLines().size() + " garis", 13, MUTED, false);
+        button("Pilih pekerjaan dari server", GREEN, v -> background("Memuat pekerjaan…", () -> eng.api().callArray("list_jobs", null), r -> {
+            JSONArray js = (JSONArray) r;
+            if (js.length() == 0) { toast("Belum ada pekerjaan. Drafter perlu membuatnya dulu."); return; }
+            String[] names = new String[js.length()];
+            for (int i = 0; i < js.length(); i++) names[i] = js.optJSONObject(i).optString("name");
+            new AlertDialog.Builder(this).setTitle("Pekerjaan").setItems(names, (d, w) -> {
+                JSONObject j = js.optJSONObject(w);
+                JSONObject coord = j.optJSONObject("coord");
+                eng.selectJob(j.optString("id"), j.optString("name"), coord == null ? "{}" : coord.toString());
+                job.setText(eng.s.jobName);
+                background(null, () -> { eng.refreshDesign(); return null; }, x -> {
+                    cs.setText(eng.proj().name + "  ·  " + eng.designPoints().size() + " titik desain, " + eng.designLines().size() + " garis");
+                    toast("Desain pekerjaan terunduh");
+                });
+            }).show();
+        }));
+        button("Unduh ulang desain", BLUE, v -> background("Mengunduh desain…", () -> { eng.refreshDesign(); return null; }, x -> render()));
+        section("Sistem koordinat & tinggi (diatur drafter)");
+        TextView hs = liveText(14, INK, false);
+        live.add(() -> hs.setText(eng.proj().name + "\n" + eng.heightStatus()));
     }
 
-    // ---------------- Ukur ----------------
-    private void tabSurvey() {
-        section("Posisi sekarang (" + eng.proj().name + ")");
-        TextView pos = liveText(16, DARK, true);
-        live.add(() -> {
-            double[] g = eng.currentGrid();
-            Nmea.Fix f = eng.nmea.snapshot();
-            if (g == null) { pos.setText("Belum ada posisi dari receiver"); return; }
-            Engine.Height hh = eng.height(f.lat, f.lon, f.ellH(), f.alt, g[0], g[1]);
-            pos.setText(String.format(Locale.US, "N  %.4f\nE  %.4f\nZ  %.4f  (%s%s)\n%s  %s",
-                    g[0], g[1], g[2], hh.src, Double.isNaN(hh.geoidN) ? "" : String.format(Locale.US, ", N geoid %.3f", hh.geoidN),
-                    Geo.dms(f.lat), Geo.dms(f.lon)));
-        });
-        section("Rekam titik");
-        EditText name = edit("Nama titik", eng.nextName(), TXT);
-        EditText code = edit("Kode / deskripsi", "", TXT);
-        EditText ant = edit("Tinggi antena vertikal ke ARP (m)", String.format(Locale.US, "%.3f", eng.s.antHeight), NUM);
-        text(String.format(Locale.US, "Syarat: %s, %d epoch, HRMS ≤ %.3f, VRMS ≤ %.3f, PDOP ≤ %.1f, sat ≥ %d",
-                eng.s.lim.fixedOnly ? "Fixed" : "Fixed/Float", eng.s.lim.epochs, eng.s.lim.maxHrms, eng.s.lim.maxVrms,
-                eng.s.lim.maxPdop, eng.s.lim.minSats), 12, Color.GRAY, false);
-        TextView rec = liveText(15, ORANGE, true);
-        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : eng.recordState()));
-        TextView last = liveText(14, DARK, true);
-        button("REKAM TITIK", GREEN, v -> {
-            String n = name.getText().toString().trim();
-            if (n.isEmpty()) { toast("Nama titik kosong"); return; }
-            if (eng.nameExists(n)) { toast("Nama " + n + " sudah dipakai"); return; }
-            if (eng.s.jobId.isEmpty()) toast("Belum pilih pekerjaan: titik disimpan di HP saja");
-            eng.s.antHeight = num(ant, eng.s.antHeight); eng.save();
-            eng.startRecord(n, code.getText().toString().trim(), "survey", null, (p, err) -> runOnUiThread(() -> {
-                last.setText(String.format(Locale.US, "%s tersimpan\nN %.4f  E %.4f  Z %.4f\nsebaran N %.3f E %.3f H %.3f m · %d epoch",
-                        p.optString("name"), p.optDouble("n"), p.optDouble("e"), p.optDouble("z"),
-                        p.optDouble("sd_n"), p.optDouble("sd_e"), p.optDouble("sd_h"), p.optInt("epochs")));
-                name.setText(eng.nextName());
-            }));
-        });
-        button("Batal", RED, v -> eng.cancelRecord());
-    }
-
-    // ---------------- Stakeout ----------------
-    private void tabStakeout() {
-        section("Stakeout desain dari server");
-        List<JSONObject> pts = eng.designPoints();
-        List<JSONObject> lines = eng.designLines();
-        text(pts.size() + " titik desain · " + lines.size() + " garis desain di pekerjaan ini", 12, Color.GRAY, false);
-        button("Unduh ulang desain dari server", BLUE, v -> background("Mengunduh desain…", () -> { eng.refreshDesign(); return null; }, r -> show(2)));
-        CheckBox lineMode = check("Mode garis (as jalan / batas)", stakeLineMode);
-        lineMode.setOnCheckedChangeListener((b, c) -> { stakeLineMode = c; show(2); });
-
-        final Spinner sp = new Spinner(this);
-        List<String> names = new ArrayList<>();
-        if (stakeLineMode) for (JSONObject l : lines) names.add(l.optString("name"));
-        else for (JSONObject p : pts) names.add(p.optString("name") + (p.optString("code").isEmpty() ? "" : "  · " + p.optString("code")));
-        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        content.addView(sp);
-        String cur = stakeLineMode ? stakeLine : stakeTarget;
-        for (int i = 0; i < names.size() && cur != null; i++) {
-            String nm = stakeLineMode ? lines.get(i).optString("name") : pts.get(i).optString("name");
-            if (nm.equals(cur)) sp.setSelection(i);
-        }
-        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> a, View v, int i, long id) {
-                if (stakeLineMode) stakeLine = lines.get(i).optString("name"); else stakeTarget = pts.get(i).optString("name");
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> a) {}
-        });
-        if (!stakeLineMode) {
-            button("Pilih titik desain terdekat", BLUE, v -> {
-                double[] g = eng.currentGrid();
-                if (g == null || pts.isEmpty()) return;
-                int best = 0; double bd = Double.MAX_VALUE;
-                for (int i = 0; i < pts.size(); i++) {
-                    double d = Math.hypot(pts.get(i).optDouble("n") - g[0], pts.get(i).optDouble("e") - g[1]);
-                    if (d < bd) { bd = d; best = i; }
-                }
-                sp.setSelection(best);
-                stakeTarget = pts.get(best).optString("name");
-            });
-        }
-        TextView nav = liveText(22, DARK, true);
-        live.add(() -> {
-            double[] g = eng.currentGrid();
-            if (g == null) { nav.setText("Belum ada posisi"); nav.setTextColor(DARK); return; }
-            if (stakeLineMode) {
-                JSONObject l = null;
-                for (JSONObject x : lines) if (x.optString("name").equals(stakeLine)) l = x;
-                if (l == null) { nav.setText("Pilih garis"); return; }
-                JSONArray vs = l.optJSONArray("vertices");
-                if (vs == null || vs.length() < 2) { nav.setText("Garis kosong"); return; }
-                double[][] arr = new double[vs.length()][];
-                for (int i = 0; i < vs.length(); i++) {
-                    JSONArray q = vs.optJSONArray(i);
-                    arr[i] = q.length() > 2 && !q.isNull(2) ? new double[]{q.optDouble(0), q.optDouble(1), q.optDouble(2)} : new double[]{q.optDouble(0), q.optDouble(1)};
-                }
-                double[] so = Geo.stationOffset(arr, g[0], g[1]);
-                boolean onLine = Math.abs(so[1]) <= eng.s.stakeTol;
-                String dz = Double.isNaN(so[3]) ? "" : String.format(Locale.US, "\n%s %.3f m", g[2] - so[3] >= 0 ? "Gali" : "Timbun", Math.abs(g[2] - so[3]));
-                nav.setText(String.format(Locale.US, "STA %.3f\n%s %.3f m%s%s", so[0], so[1] >= 0 ? "Kanan" : "Kiri", Math.abs(so[1]), dz, onLine ? "\n✓ DI GARIS" : ""));
-                nav.setTextColor(onLine ? GREEN : DARK);
-            } else {
-                JSONObject t = stakeTarget == null ? null : eng.findDesign(stakeTarget);
-                if (t == null) { nav.setText("Pilih titik desain"); return; }
-                double dn = t.optDouble("n") - g[0], de = t.optDouble("e") - g[1];
-                double[] inv = Geo.inverse(g[0], g[1], t.optDouble("n"), t.optDouble("e"));
-                boolean arrived = inv[1] <= eng.s.stakeTol;
-                String dz = t.isNull("z") || !t.has("z") ? "" : String.format(Locale.US, "\n%s %.3f m", g[2] - t.optDouble("z") >= 0 ? "Gali" : "Timbun", Math.abs(g[2] - t.optDouble("z")));
-                nav.setText(String.format(Locale.US, "%s\n%s %.3f m\n%s %.3f m\nJarak %.3f m · Az %s%s%s",
-                        stakeTarget, dn >= 0 ? "Utara" : "Selatan", Math.abs(dn), de >= 0 ? "Timur" : "Barat", Math.abs(de),
-                        inv[1], Geo.dms(inv[0]), dz, arrived ? "\n✓ DI POSISI" : ""));
-                nav.setTextColor(arrived ? GREEN : DARK);
-            }
-        });
-        TextView rec = liveText(14, ORANGE, true);
-        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : ""));
-        button("Rekam hasil stakeout", GREEN, v -> {
-            String target = stakeLineMode ? null : stakeTarget;
-            String n = (target == null ? (stakeLine == null ? "STK" : stakeLine) : target) + "_stk";
-            int k = 1;
-            String nn = n;
-            while (eng.nameExists(nn)) nn = n + (++k);
-            final String fname = nn;
-            eng.startRecord(fname, stakeLineMode && stakeLine != null ? "garis " + stakeLine : "", "stakeout", target,
-                    (p, err) -> runOnUiThread(() -> toast(fname + " tersimpan" + (p.has("dn") && !p.isNull("dn") ?
-                            String.format(Locale.US, " · dN %.3f dE %.3f", p.optDouble("dn"), p.optDouble("de")) : ""))));
-        });
-        button("Batal rekam", RED, v -> eng.cancelRecord());
-    }
-
-    // ---------------- Data ----------------
-    private void tabData() {
-        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ")");
-        TextView pend = liveText(13, DARK, false);
+    private void pagePoints() {
+        TextView pend = liveText(14, INK, false);
         live.add(() -> pend.setText(eng.pendingCount() + " titik menunggu upload · " + eng.syncState()));
-        button("Sinkron sekarang", BLUE, v -> background("Sinkron…", () -> { eng.flushQueue(); eng.refreshDesign(); return null; }, r -> show(3)));
-        button("Simpan CSV ke HP", BLUE, v -> {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("text/csv");
-            i.putExtra(Intent.EXTRA_TITLE, (eng.s.jobName.isEmpty() ? "titik" : eng.s.jobName) + ".csv");
-            pendingFile = eng.csv().getBytes(StandardCharsets.UTF_8);
-            startActivityForResult(i, REQ_SAVE_CSV);
-        });
+        button("Sinkron sekarang", BLUE, v -> syncNow());
+        button("Simpan CSV ke HP", BLUE, v -> exportCsv());
+        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ")");
         JSONArray a = eng.localPoints();
+        if (a.length() == 0) text("Belum ada titik.", 14, MUTED, false);
         for (int i = a.length() - 1; i >= 0 && i >= a.length() - 200; i--) {
             JSONObject p = a.optJSONObject(i);
-            text(String.format(Locale.US, "%s %s  %s\nN %.3f E %.3f Z %.3f · %s · %d ep",
+            TextView t = text(String.format(Locale.US, "%s %s  %s\nN %.3f  E %.3f  Z %.3f · %s · %d ep",
                     p.optBoolean("synced") ? "✓" : "↑", p.optString("name"), p.optString("code"),
                     p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), Nmea.qualityLabel(p.optInt("solution")), p.optInt("epochs")),
-                    13, p.optBoolean("synced") ? DARK : ORANGE, false).setTypeface(Typeface.MONOSPACE);
+                    13, p.optBoolean("synced") ? INK : ORANGE, false);
+            t.setTypeface(Typeface.MONOSPACE);
         }
-        section("File dari drafter");
+    }
+
+    private void pageFiles() {
+        button("Muat daftar file", BLUE, v -> background("Memuat…", () -> { eng.refreshDesign(); return null; }, x -> render()));
         List<JSONObject> fs = eng.files();
-        if (fs.isEmpty()) text("Belum ada file (tekan Sinkron sekarang)", 12, Color.GRAY, false);
+        if (fs.isEmpty()) text("Belum ada file dari drafter.", 14, MUTED, false);
         for (JSONObject f : fs) {
-            Button b = button(f.optString("file_name") + "  (" + (f.optInt("size") / 1024) + " KB)", Color.rgb(0x60, 0x6A, 0x78), null);
+            Button b = button(f.optString("file_name") + "  (" + (f.optInt("size") / 1024) + " KB)", 0xFF606A78, null);
             b.setOnClickListener(v -> background("Mengunduh " + f.optString("file_name") + "…",
                     () -> eng.api().callObject("get_file", ServerApi.p("p_id", f.optString("id"))), r -> {
                         JSONObject o = (JSONObject) r;
@@ -502,6 +525,537 @@ public class MainActivity extends Activity {
                         startActivityForResult(i, REQ_SAVE_FILE);
                     }));
         }
+    }
+
+    private void pageAccount() {
+        EditText token = edit("Token rover (dari drafter, mis. RV-…)", eng.s.token, TXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        TextView who = text(eng.s.roverName.isEmpty() ? "Belum dicek" : "Masuk sebagai: " + eng.s.roverName, 15, INK, true);
+        button("Cek token", BLUE, v -> {
+            eng.s.token = token.getText().toString().trim(); eng.save();
+            background("Mengecek…", () -> eng.api().callObject("whoami", null), r -> {
+                JSONObject o = (JSONObject) r;
+                if (!"rover".equals(o.optString("role"))) { toast("Token ini bukan akun rover"); return; }
+                eng.s.roverName = o.optString("name"); eng.save();
+                who.setText("Masuk sebagai: " + eng.s.roverName);
+            });
+        });
+        EditText url = edit("Alamat server", eng.s.serverUrl, TXT | InputType.TYPE_TEXT_VARIATION_URI);
+        button("Simpan", GREEN, v -> {
+            eng.s.token = token.getText().toString().trim();
+            String u = url.getText().toString().trim();
+            eng.s.serverUrl = u.isEmpty() ? Defaults.SERVER_URL : u;
+            eng.save();
+            toast("Tersimpan");
+        });
+        TextView sync = liveText(13, MUTED, false);
+        live.add(() -> sync.setText(eng.syncState()));
+    }
+
+    private void pageAbout() {
+        text("Survey Rover 1.1", 18, INK, true);
+        text("Rover untuk sistem survei multi-rover: receiver Bluetooth semua merek, koreksi NTRIP, rekam titik dengan rata-rata epoch, stakeout dari desain drafter, geoid, dan sinkron ke server (aman saat offline).", 14, INK, false);
+        button("Matikan layanan latar belakang", 0xFF888888, v -> { eng.disconnectReceiver(); eng.stopNtrip(); RoverService.stop(this); });
+    }
+
+    // ---- Perangkat ----
+    @SuppressLint("MissingPermission")
+    private void pageConnect() {
+        text("Pasangkan (pair) receiver di Pengaturan Bluetooth HP dulu, lalu pilih di sini. Atur receiver agar mengirim NMEA GGA (wajib), GST, GSA dan GSV 1 Hz di port Bluetooth.", 13, MUTED, false);
+        final List<String> macs = new ArrayList<>(), labels = new ArrayList<>();
+        if (btAllowed()) {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            if (ad != null) {
+                try {
+                    Set<BluetoothDevice> bonded = ad.getBondedDevices();
+                    for (BluetoothDevice d : bonded) {
+                        macs.add(d.getAddress());
+                        labels.add((d.getName() == null ? d.getAddress() : d.getName()) + "  (" + d.getAddress() + ")");
+                    }
+                } catch (SecurityException ignored) {}
+            } else {
+                text("HP ini tidak punya Bluetooth.", 14, RED, true);
+            }
+        } else {
+            button("Beri izin Bluetooth", BLUE, v -> askPermissions());
+        }
+        section("Receiver yang sudah dipasangkan");
+        final Spinner sp = new Spinner(this);
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        int sel = macs.indexOf(eng.s.btMac);
+        if (sel >= 0) sp.setSelection(sel);
+        content.addView(sp);
+        button("Hubungkan", GREEN, v -> {
+            int i = sp.getSelectedItemPosition();
+            if (i < 0 || i >= macs.size()) { toast("Belum ada receiver yang dipasangkan"); return; }
+            RoverService.start(this);
+            String lbl = labels.get(i);
+            eng.connectReceiver(macs.get(i), lbl.substring(0, lbl.lastIndexOf("  (")));
+        });
+        button("Putuskan", RED, v -> eng.disconnectReceiver());
+        section("Status");
+        TextView st = liveText(13, INK, true);
+        live.add(() -> st.setText(eng.btState() + String.format(Locale.US, "\nMasuk %d B · Keluar %d B\nNMEA OK %d / rusak %d",
+                eng.bt.bytesIn(), eng.bt.bytesOut(), eng.nmea.goodCount(), eng.nmea.badCount())));
+    }
+
+    private void pageNtrip() {
+        text("Akun CORS (InaCORS BIG, CORS BPN, atau base sendiri). Kosongkan bila receiver sudah mendapat koreksi sendiri (radio / modem internal).", 13, MUTED, false);
+        EditText host = edit("Alamat caster", eng.s.ntripHost, TXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText port = edit("Port", String.valueOf(eng.s.ntripPort), INT);
+        EditText mount = edit("Mountpoint", eng.s.ntripMount, TXT);
+        EditText user = edit("Username", eng.s.ntripUser, TXT);
+        EditText pass = edit("Password", eng.s.ntripPass, TXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        CheckBox auto = check("Sambungkan otomatis saat aplikasi dibuka", eng.s.ntripAuto);
+        Runnable save = () -> {
+            eng.s.ntripHost = host.getText().toString().trim();
+            eng.s.ntripPort = inum(port, 2101);
+            eng.s.ntripMount = mount.getText().toString().trim();
+            eng.s.ntripUser = user.getText().toString().trim();
+            eng.s.ntripPass = pass.getText().toString();
+            eng.s.ntripAuto = auto.isChecked();
+            eng.save();
+        };
+        button("Ambil daftar mountpoint", BLUE, v -> {
+            save.run();
+            background("Mengambil sourcetable…", () -> NtripClient.sourceTable(eng.s.ntripHost, eng.s.ntripPort, eng.s.ntripUser, eng.s.ntripPass), r -> {
+                @SuppressWarnings("unchecked") List<NtripClient.Mount> ms = (List<NtripClient.Mount>) r;
+                if (ms.isEmpty()) { toast("Caster tidak mengirim daftar mountpoint"); return; }
+                String[] its = new String[ms.size()];
+                for (int i = 0; i < ms.size(); i++) its[i] = ms.get(i).toString();
+                new AlertDialog.Builder(this).setTitle("Pilih mountpoint").setItems(its, (d, w) -> { mount.setText(ms.get(w).name); save.run(); }).show();
+            });
+        });
+        button("Mulai NTRIP", GREEN, v -> { save.run(); RoverService.start(this); eng.startNtrip(); });
+        button("Hentikan NTRIP", RED, v -> eng.stopNtrip());
+        TextView nt = liveText(13, INK, true);
+        live.add(() -> {
+            long ago = eng.ntrip.lastDataMs() == 0 ? -1 : (System.currentTimeMillis() - eng.ntrip.lastDataMs()) / 1000;
+            nt.setText(eng.ntrip.status() + String.format(Locale.US, "\nDiterima %d B%s", eng.ntrip.bytesReceived(), ago < 0 ? "" : " · data terakhir " + ago + " s lalu"));
+        });
+        if (eng.s.ntripAuto && !eng.ntrip.isRunning() && !eng.s.ntripHost.isEmpty()) eng.startNtrip();
+    }
+
+    private void pageGps() {
+        TextView t = liveText(15, INK, true);
+        live.add(() -> {
+            Nmea.Fix f = eng.nmea.snapshot();
+            boolean fresh = System.currentTimeMillis() - f.ggaAtMs < 3000;
+            t.setText(String.format(Locale.US,
+                    "Solusi      %s\nSatelit     %d dipakai / %d terlihat\nPDOP        %s\nHDOP        %s\nVDOP        %s\nHRMS        %s m\nVRMS        %s m\nUmur koreksi %s s\nID base     %s\nLintang     %s\nBujur       %s\nTinggi elip %s m\nUTC         %s",
+                    fresh ? Nmea.qualityLabel(f.quality) : "Tidak ada data", f.satsUsed, f.satsInView, f1(f.pdop), f1(f.hdop), f1(f.vdop),
+                    f3(f.hrms), f3(f.vrms), f1(f.age), f.baseId.isEmpty() ? "-" : f.baseId,
+                    Double.isNaN(f.lat) ? "-" : Geo.dms(f.lat), Double.isNaN(f.lon) ? "-" : Geo.dms(f.lon), f3(f.ellH()), f.utcTime.isEmpty() ? "-" : f.utcTime));
+        });
+    }
+
+    private void pageCmd() {
+        text("Perintah teks yang dikirim ke receiver setiap kali tersambung, satu per baris, sesuai merek (mis. untuk menyalakan output GGA/GST).", 13, MUTED, false);
+        EditText init = edit("Perintah awal", eng.s.initCommands, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        init.setMinLines(4);
+        button("Simpan & kirim sekarang", BLUE, v -> {
+            eng.s.initCommands = init.getText().toString(); eng.save();
+            new Thread(eng::sendInitCommands).start();
+            toast("Terkirim ke receiver");
+        });
+    }
+
+    private void pageAntenna() {
+        EditText ant = edit("Tinggi antena vertikal ke ARP (m)", String.valueOf(eng.s.antHeight), NUM);
+        EditText pco = edit("Offset ARP ke pusat fase L1 (m); 0 bila receiver sudah memperhitungkannya", String.valueOf(eng.s.antPco), NUM);
+        text("Isi tinggi antena 0 di receiver sendiri agar tidak dikurangi dua kali.", 13, ORANGE, false);
+        EditText tol = edit("Toleransi stakeout (m)", String.valueOf(eng.s.stakeTol), NUM);
+        button("Simpan", GREEN, v -> {
+            eng.s.antHeight = num(ant, 1.8); eng.s.antPco = num(pco, 0); eng.s.stakeTol = num(tol, 0.02);
+            eng.save(); toast("Tersimpan");
+        });
+    }
+
+    // ---- Survei settings ----
+    private void pageLimits() {
+        CheckBox fixed = check("Hanya solusi Fixed", eng.s.lim.fixedOnly);
+        EditText ep = edit("Jumlah epoch dirata-rata", String.valueOf(eng.s.lim.epochs), INT);
+        EditText hr = edit("HRMS maks (m)", String.valueOf(eng.s.lim.maxHrms), NUM);
+        EditText vr = edit("VRMS maks (m)", String.valueOf(eng.s.lim.maxVrms), NUM);
+        EditText pd = edit("PDOP maks", String.valueOf(eng.s.lim.maxPdop), NUM);
+        EditText ms = edit("Satelit minimum", String.valueOf(eng.s.lim.minSats), INT);
+        EditText age = edit("Umur koreksi maks (s)", String.valueOf(eng.s.lim.maxAge), NUM);
+        CheckBox gst = check("Tolak bila receiver tidak mengirim GST (ketelitian)", eng.s.lim.requireGst);
+        button("Simpan", GREEN, v -> {
+            eng.s.lim.fixedOnly = fixed.isChecked();
+            eng.s.lim.epochs = Math.max(1, inum(ep, 5));
+            eng.s.lim.maxHrms = num(hr, 0.03); eng.s.lim.maxVrms = num(vr, 0.05); eng.s.lim.maxPdop = num(pd, 4);
+            eng.s.lim.minSats = inum(ms, 7); eng.s.lim.maxAge = num(age, 10); eng.s.lim.requireGst = gst.isChecked();
+            eng.save(); toast("Tersimpan");
+        });
+    }
+
+    private void pageHeight() {
+        TextView hst = liveText(14, INK, false);
+        live.add(() -> hst.setText(eng.heightStatus()));
+        if (eng.heightCfg().fromJob) text("Pekerjaan ini sudah mengatur tinggi dan geoid dari drafter; setelan di bawah hanya dipakai di luar pekerjaan.", 13, BLUE, false);
+        section("Sumber tinggi");
+        final Spinner hmode = new Spinner(this);
+        hmode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, java.util.Arrays.asList(Engine.HEIGHT_LABELS)));
+        hmode.setSelection(eng.s.heightMode);
+        content.addView(hmode);
+        section("File geoid");
+        final List<String> gfiles = new ArrayList<>();
+        gfiles.add("EGM96 bawaan (wilayah Indonesia)");
+        gfiles.addAll(eng.geoidFiles());
+        final Spinner gsel = new Spinner(this);
+        gsel.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, gfiles));
+        gsel.setSelection(Math.max(0, eng.s.geoidFile.isEmpty() ? 0 : gfiles.indexOf(eng.s.geoidFile)));
+        content.addView(gsel);
+        section("Mode interpolasi");
+        final Spinner interp = new Spinner(this);
+        interp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, java.util.Arrays.asList(Engine.INTERP_LABELS)));
+        interp.setSelection(eng.s.geoidInterp);
+        content.addView(interp);
+        Runnable save = () -> {
+            eng.s.heightMode = hmode.getSelectedItemPosition();
+            int k = gsel.getSelectedItemPosition();
+            eng.s.geoidFile = k <= 0 ? "" : gfiles.get(k);
+            eng.s.geoidInterp = interp.getSelectedItemPosition();
+            eng.save();
+        };
+        button("Simpan", GREEN, v -> { save.run(); toast("Tersimpan"); });
+        button("Impor file geoid dari HP (.ggf / .gtx / .txt)", BLUE, v -> {
+            save.run();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_OPEN_GEOID);
+        });
+        button("Ambil file geoid dari server", BLUE, v -> {
+            save.run();
+            final List<JSONObject> cand = new ArrayList<>();
+            for (JSONObject f : eng.files()) {
+                String n = f.optString("file_name").toLowerCase(Locale.ROOT);
+                if (n.endsWith(".ggf") || n.endsWith(".gtx") || n.endsWith(".txt") || n.endsWith(".asc") || n.endsWith(".csv")) cand.add(f);
+            }
+            if (cand.isEmpty()) { toast("Belum ada file geoid di pekerjaan ini (drafter unggah lewat tab File)"); return; }
+            String[] its = new String[cand.size()];
+            for (int i = 0; i < cand.size(); i++) its[i] = cand.get(i).optString("file_name") + "  (" + cand.get(i).optInt("size") / 1024 + " KB)";
+            new AlertDialog.Builder(this).setTitle("File geoid di server").setItems(its, (d, w) -> {
+                JSONObject f = cand.get(w);
+                background("Mengunduh " + f.optString("file_name") + "…", () -> { eng.downloadGeoid(f.optString("id"), f.optString("file_name")); return null; }, r -> {
+                    eng.s.geoidFile = f.optString("file_name"); eng.s.heightMode = Engine.H_GEOID; eng.save();
+                    toast("Geoid terpasang: " + f.optString("file_name"));
+                    render();
+                });
+            }).show();
+        });
+    }
+
+    // ---- Alat ----
+    private double[] parsePointOrNE(String nameOrNE) {
+        String t = nameOrNE.trim();
+        for (JSONObject d : eng.designPoints()) if (d.optString("name").equals(t)) return new double[]{d.optDouble("n"), d.optDouble("e")};
+        JSONArray a = eng.localPoints();
+        for (int i = a.length() - 1; i >= 0; i--) if (a.optJSONObject(i).optString("name").equals(t)) return new double[]{a.optJSONObject(i).optDouble("n"), a.optJSONObject(i).optDouble("e")};
+        String[] f = t.split("[,;\\s]+");
+        if (f.length >= 2) try { return new double[]{Double.parseDouble(f[0]), Double.parseDouble(f[1])}; } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void pageInverse() {
+        text("Isi nama titik (desain atau ukuran) atau \"N, E\".", 13, MUTED, false);
+        EditText a = edit("Titik awal", "", TXT);
+        EditText b = edit("Titik akhir", "", TXT);
+        TextView out = liveText(17, INK, true);
+        button("Hitung", BLUE, v -> {
+            double[] p = parsePointOrNE(a.getText().toString()), q = parsePointOrNE(b.getText().toString());
+            if (p == null || q == null) { toast("Titik tidak ditemukan"); return; }
+            double[] inv = Geo.inverse(p[0], p[1], q[0], q[1]);
+            out.setText(String.format(Locale.US, "Jarak datar  %.3f m\nAzimut      %s\nΔN %.3f   ΔE %.3f", inv[1], Geo.dms(inv[0]), q[0] - p[0], q[1] - p[1]));
+        });
+    }
+
+    private void pageConvert() {
+        text("Sistem: " + eng.proj().name, 14, INK, true);
+        section("Geografis → grid");
+        EditText lat = edit("Lintang (derajat desimal)", "", NUM);
+        EditText lon = edit("Bujur (derajat desimal)", "", NUM);
+        TextView o1 = liveText(16, INK, true);
+        button("Ke N, E", BLUE, v -> {
+            double[] ne = Geo.toGrid(eng.proj(), num(lat, Double.NaN), num(lon, Double.NaN));
+            o1.setText(String.format(Locale.US, "N %.4f\nE %.4f", ne[0], ne[1]));
+        });
+        section("Grid → geografis");
+        EditText n = edit("N (m)", "", NUM);
+        EditText e = edit("E (m)", "", NUM);
+        TextView o2 = liveText(16, INK, true);
+        button("Ke lintang, bujur", BLUE, v -> {
+            double[] g = Geo.toGeo(eng.proj(), num(n, Double.NaN), num(e, Double.NaN));
+            o2.setText(String.format(Locale.US, "%.9f, %.9f\n%s  %s", g[0], g[1], Geo.dms(g[0]), Geo.dms(g[1])));
+        });
+        button("Isi dengan posisi sekarang", 0xFF606A78, v -> {
+            Nmea.Fix f = eng.nmea.snapshot();
+            if (Double.isNaN(f.lat)) { toast("Belum ada posisi"); return; }
+            lat.setText(String.format(Locale.US, "%.9f", f.lat)); lon.setText(String.format(Locale.US, "%.9f", f.lon));
+        });
+    }
+
+    private void pageGeoidTool() {
+        TextView hst = liveText(13, MUTED, false);
+        live.add(() -> hst.setText(eng.heightStatus()));
+        EditText lat = edit("Lintang (derajat desimal)", "-6.175392", NUM);
+        EditText lon = edit("Bujur (derajat desimal)", "106.827153", NUM);
+        TextView out = liveText(18, INK, true);
+        button("Hitung N", BLUE, v -> {
+            double gn = eng.geoidN(num(lat, Double.NaN), num(lon, Double.NaN));
+            out.setText(Double.isNaN(gn) ? "Di luar grid geoid" : String.format(Locale.US, "N = %.3f m\nTinggi ortometrik = tinggi elipsoid − N", gn));
+        });
+    }
+
+    // ---------------- map pages: survey and stakeout ----------------
+    private LinearLayout mapPage() {
+        FrameLayout frame = new FrameLayout(this);
+        body.addView(frame, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        frame.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+        FrameLayout mapFrame = new FrameLayout(this);
+        col.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
+        map = new SiteMapView(this);
+        mapFrame.addView(map, new FrameLayout.LayoutParams(-1, -1));
+
+        // live coordinates box (top-left)
+        TextView coords = new TextView(this);
+        coords.setTypeface(Typeface.MONOSPACE);
+        coords.setTextSize(13);
+        coords.setTextColor(INK);
+        coords.setBackgroundColor(0xE6FFFFFF);
+        coords.setPadding(dp(8), dp(6), dp(8), dp(6));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        clp.setMargins(dp(8), dp(8), 0, 0);
+        mapFrame.addView(coords, clp);
+
+        // zoom / follow buttons (right)
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.VERTICAL);
+        String[] t = {"+", "−", "◎"};
+        for (int i = 0; i < t.length; i++) {
+            final int k = i;
+            TextView bt = new TextView(this);
+            bt.setText(t[i]);
+            bt.setTextSize(22);
+            bt.setTextColor(INK);
+            bt.setGravity(Gravity.CENTER);
+            bt.setBackgroundColor(0xEEFFFFFF);
+            bt.setOnClickListener(v -> { if (k == 0) map.zoom(1.6f); else if (k == 1) map.zoom(0.625f); else map.center(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            lp.setMargins(0, 0, 0, dp(8));
+            tools.addView(bt, lp);
+        }
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        tlp.setMargins(0, dp(8), dp(8), 0);
+        mapFrame.addView(tools, tlp);
+
+        live.add(() -> {
+            Nmea.Fix f = eng.nmea.snapshot();
+            double[] g = eng.currentGrid();
+            map.me = g == null ? null : new double[]{g[0], g[1]};
+            map.design = eng.designPoints();
+            map.lines = eng.designLines();
+            map.points = eng.localPoints();
+            map.invalidate();
+            if (g == null) { coords.setText("Belum ada posisi dari receiver"); return; }
+            Engine.Height hh = eng.height(f.lat, f.lon, f.ellH(), f.alt, g[0], g[1]);
+            coords.setText(String.format(Locale.US, "N %.3f\nE %.3f\nZ %.3f  (%s)", g[0], g[1], g[2], hh.src));
+        });
+
+        // bottom card
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(Color.WHITE);
+        card.setPadding(dp(12), dp(6), dp(12), dp(10));
+        View grip = new View(this);
+        grip.setBackgroundColor(0xFFD5D8DC);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(48), dp(5));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.setMargins(0, 0, 0, dp(6));
+        card.addView(grip, glp);
+        View top = new View(this);
+        top.setBackgroundColor(LINE);
+        col.addView(top, new LinearLayout.LayoutParams(-1, 1));
+        col.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        content = card;
+        return card;
+    }
+
+    private EditText inlineEdit(LinearLayout row, String label, String value, int type, float weight) {
+        TextView l = new TextView(this);
+        l.setText(label); l.setTextSize(12.5f); l.setTextColor(MUTED);
+        l.setPadding(0, 0, dp(4), 0);
+        row.addView(l);
+        EditText e = new EditText(this);
+        e.setText(value); e.setInputType(type); e.setSingleLine(true); e.setTextSize(14); e.setTextColor(INK);
+        row.addView(e, new LinearLayout.LayoutParams(0, -2, weight));
+        return e;
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(r, new LinearLayout.LayoutParams(-1, -2));
+        return r;
+    }
+
+    private void buttonPair(String a, int ca, View.OnClickListener la, String b, int cb, View.OnClickListener lb) {
+        LinearLayout r = row();
+        Button x = styled(a, ca); x.setOnClickListener(la);
+        Button y = styled(b, cb); y.setOnClickListener(lb);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(48), 2); p1.setMargins(0, dp(6), dp(6), 0);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(48), 1); p2.setMargins(dp(6), dp(6), 0, 0);
+        r.addView(x, p1); r.addView(y, p2);
+    }
+
+    private void survey() {
+        mapPage();
+        LinearLayout r1 = row();
+        EditText name = inlineEdit(r1, "Nama", eng.nextName(), TXT, 1);
+        EditText code = inlineEdit(r1, "  Kode", "", TXT, 1);
+        RadioGroup type = new RadioGroup(this);
+        type.setOrientation(LinearLayout.HORIZONTAL);
+        String[] types = {"Titik", "Garis", "Poligon"};
+        for (int i = 0; i < types.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(types[i]); rb.setTextColor(INK); rb.setId(100 + i);
+            type.addView(rb, new RadioGroup.LayoutParams(0, -2, 1));
+        }
+        type.check(100);
+        content.addView(type, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout r2 = row();
+        EditText ant = inlineEdit(r2, "Tinggi antena", String.format(Locale.US, "%.3f", eng.s.antHeight), NUM, 1);
+        TextView rec = new TextView(this);
+        rec.setTextSize(13); rec.setTextColor(ORANGE);
+        rec.setPadding(dp(8), 0, 0, 0);
+        r2.addView(rec, new LinearLayout.LayoutParams(0, -2, 1.4f));
+        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : eng.recordState()));
+        TextView last = liveText(12.5f, MUTED, false);
+        last.setText(String.format(Locale.US, "Syarat: %s, %d epoch, HRMS ≤ %.3f, VRMS ≤ %.3f", eng.s.lim.fixedOnly ? "Fixed" : "Fixed/Float",
+                eng.s.lim.epochs, eng.s.lim.maxHrms, eng.s.lim.maxVrms));
+        buttonPair("REKAM", GREEN, v -> {
+            String n = name.getText().toString().trim();
+            if (n.isEmpty()) { toast("Nama titik kosong"); return; }
+            if (eng.nameExists(n)) { toast("Nama " + n + " sudah dipakai"); return; }
+            if (eng.s.jobId.isEmpty()) toast("Belum pilih pekerjaan: titik disimpan di HP saja");
+            eng.s.antHeight = num(ant, eng.s.antHeight); eng.save();
+            int k = type.getCheckedRadioButtonId() - 100;
+            String c = code.getText().toString().trim();
+            if (k == 1) c = c.isEmpty() ? "garis" : c + " (garis)";
+            if (k == 2) c = c.isEmpty() ? "poligon" : c + " (poligon)";
+            eng.startRecord(n, c, "survey", null, (p, err) -> runOnUiThread(() -> {
+                last.setText(String.format(Locale.US, "%s tersimpan · N %.3f E %.3f Z %.3f · sebaran %.3f m · %d epoch",
+                        p.optString("name"), p.optDouble("n"), p.optDouble("e"), p.optDouble("z"),
+                        Math.hypot(p.optDouble("sd_n"), p.optDouble("sd_e")), p.optInt("epochs")));
+                name.setText(eng.nextName());
+            }));
+        }, "Batal", RED, v -> eng.cancelRecord());
+    }
+
+    private void stake(boolean lineMode) {
+        mapPage();
+        List<JSONObject> pts = eng.designPoints(), lines = eng.designLines();
+        final List<String> names = new ArrayList<>();
+        if (lineMode) for (JSONObject l : lines) names.add(l.optString("name"));
+        else for (JSONObject p : pts) names.add(p.optString("name") + (p.optString("code").isEmpty() ? "" : "  · " + p.optString("code")));
+        LinearLayout r1 = row();
+        Spinner sp = new Spinner(this);
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        r1.addView(sp, new LinearLayout.LayoutParams(0, -2, 1));
+        String cur = lineMode ? stakeLine : stakeTarget;
+        for (int i = 0; i < names.size() && cur != null; i++) {
+            String nm = lineMode ? lines.get(i).optString("name") : pts.get(i).optString("name");
+            if (nm.equals(cur)) sp.setSelection(i);
+        }
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> a, View v, int i, long id) {
+                if (lineMode) stakeLine = lines.get(i).optString("name"); else stakeTarget = pts.get(i).optString("name");
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> a) {}
+        });
+        if (!lineMode) {
+            Button near = styled("Terdekat", 0xFF606A78);
+            near.setTextSize(13);
+            near.setOnClickListener(v -> {
+                double[] g = eng.currentGrid();
+                if (g == null || pts.isEmpty()) return;
+                int best = 0; double bd = Double.MAX_VALUE;
+                for (int i = 0; i < pts.size(); i++) {
+                    double d = Math.hypot(pts.get(i).optDouble("n") - g[0], pts.get(i).optDouble("e") - g[1]);
+                    if (d < bd) { bd = d; best = i; }
+                }
+                sp.setSelection(best);
+                stakeTarget = pts.get(best).optString("name");
+            });
+            r1.addView(near, new LinearLayout.LayoutParams(dp(96), dp(40)));
+        }
+        if (names.isEmpty()) text(lineMode ? "Belum ada garis desain. Pilih pekerjaan lalu unduh desain." : "Belum ada titik desain. Pilih pekerjaan lalu unduh desain.", 13, MUTED, false);
+
+        TextView nav = liveText(19, INK, true);
+        live.add(() -> {
+            if (map != null) { map.target = lineMode ? null : stakeTarget; map.targetLine = lineMode ? stakeLine : null; }
+            double[] g = eng.currentGrid();
+            if (g == null) { nav.setText("Belum ada posisi"); nav.setTextColor(INK); return; }
+            if (lineMode) {
+                JSONObject l = null;
+                for (JSONObject x : lines) if (x.optString("name").equals(stakeLine)) l = x;
+                if (l == null) { nav.setText("Pilih garis"); return; }
+                JSONArray vs = l.optJSONArray("vertices");
+                if (vs == null || vs.length() < 2) { nav.setText("Garis kosong"); return; }
+                double[][] arr = new double[vs.length()][];
+                for (int i = 0; i < vs.length(); i++) {
+                    JSONArray q = vs.optJSONArray(i);
+                    arr[i] = q.length() > 2 && !q.isNull(2) ? new double[]{q.optDouble(0), q.optDouble(1), q.optDouble(2)} : new double[]{q.optDouble(0), q.optDouble(1)};
+                }
+                double[] so = Geo.stationOffset(arr, g[0], g[1]);
+                boolean on = Math.abs(so[1]) <= eng.s.stakeTol;
+                String dz = Double.isNaN(so[3]) ? "" : String.format(Locale.US, "   %s %.3f", g[2] - so[3] >= 0 ? "Gali" : "Timbun", Math.abs(g[2] - so[3]));
+                nav.setText(String.format(Locale.US, "STA %.3f\n%s %.3f m%s%s", so[0], so[1] >= 0 ? "Kanan" : "Kiri", Math.abs(so[1]), dz, on ? "   ✓ DI GARIS" : ""));
+                nav.setTextColor(on ? GREEN : INK);
+            } else {
+                JSONObject t = stakeTarget == null ? null : eng.findDesign(stakeTarget);
+                if (t == null) { nav.setText("Pilih titik desain"); return; }
+                double dn = t.optDouble("n") - g[0], de = t.optDouble("e") - g[1];
+                double[] inv = Geo.inverse(g[0], g[1], t.optDouble("n"), t.optDouble("e"));
+                boolean arrived = inv[1] <= eng.s.stakeTol;
+                String dz = t.isNull("z") || !t.has("z") ? "" : String.format(Locale.US, "   %s %.3f", g[2] - t.optDouble("z") >= 0 ? "Gali" : "Timbun", Math.abs(g[2] - t.optDouble("z")));
+                nav.setText(String.format(Locale.US, "%s %.3f   %s %.3f%s\nJarak %.3f m%s", dn >= 0 ? "Utara" : "Selatan", Math.abs(dn),
+                        de >= 0 ? "Timur" : "Barat", Math.abs(de), dz, inv[1], arrived ? "   ✓ DI POSISI" : ""));
+                nav.setTextColor(arrived ? GREEN : INK);
+            }
+        });
+        TextView rec = liveText(13, ORANGE, false);
+        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : ""));
+        buttonPair("REKAM STAKEOUT", GREEN, v -> {
+            String target = lineMode ? null : stakeTarget;
+            String base = (target == null ? (stakeLine == null ? "STK" : stakeLine) : target) + "_stk";
+            int k = 1;
+            String nn = base;
+            while (eng.nameExists(nn)) nn = base + (++k);
+            final String fname = nn;
+            eng.startRecord(fname, lineMode && stakeLine != null ? "garis " + stakeLine : "", "stakeout", target,
+                    (p, err) -> runOnUiThread(() -> toast(fname + " tersimpan" + (p.has("dn") && !p.isNull("dn") ?
+                            String.format(Locale.US, " · dN %.3f dE %.3f", p.optDouble("dn"), p.optDouble("de")) : ""))));
+        }, "Batal", RED, v -> eng.cancelRecord());
+    }
+
+    // ---------------- actions ----------------
+    private void syncNow() {
+        background("Sinkron…", () -> { eng.flushQueue(); eng.refreshDesign(); return null; }, r -> { toast("Sinkron selesai · " + eng.syncState()); render(); });
+    }
+
+    private void exportCsv() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/csv");
+        i.putExtra(Intent.EXTRA_TITLE, (eng.s.jobName.isEmpty() ? "titik" : eng.s.jobName) + ".csv");
+        pendingFile = eng.csv().getBytes(StandardCharsets.UTF_8);
+        startActivityForResult(i, REQ_SAVE_CSV);
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -524,7 +1078,7 @@ public class MainActivity extends Activity {
             }, r -> {
                 eng.s.geoidFile = name; eng.s.heightMode = Engine.H_GEOID; eng.save();
                 toast("Geoid terpasang: " + r);
-                show(4);
+                render();
             });
             return;
         }
@@ -539,137 +1093,5 @@ public class MainActivity extends Activity {
             }
             pendingFile = null;
         }
-    }
-
-    // ---------------- Setelan ----------------
-    private void tabSettings() {
-        section("Akun rover");
-        EditText token = edit("Token rover (dari drafter, mis. RV-…)", eng.s.token, TXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        TextView who = text(eng.s.roverName.isEmpty() ? "Belum dicek" : "Masuk sebagai: " + eng.s.roverName, 13, DARK, true);
-        button("Cek token", BLUE, v -> {
-            eng.s.token = token.getText().toString().trim(); eng.save();
-            background("Mengecek…", () -> eng.api().callObject("whoami", null), r -> {
-                JSONObject o = (JSONObject) r;
-                if (!"rover".equals(o.optString("role"))) { toast("Token ini bukan akun rover"); return; }
-                eng.s.roverName = o.optString("name"); eng.save();
-                who.setText("Masuk sebagai: " + eng.s.roverName);
-            });
-        });
-
-        section("Pekerjaan");
-        TextView job = text(eng.s.jobName.isEmpty() ? "Belum dipilih" : eng.s.jobName + " · " + eng.proj().name, 14, DARK, true);
-        button("Pilih pekerjaan dari server", GREEN, v -> background("Memuat pekerjaan…", () -> eng.api().callArray("list_jobs", null), r -> {
-            JSONArray js = (JSONArray) r;
-            if (js.length() == 0) { toast("Belum ada pekerjaan. Drafter perlu membuatnya dulu."); return; }
-            String[] items = new String[js.length()];
-            for (int i = 0; i < js.length(); i++) items[i] = js.optJSONObject(i).optString("name");
-            new AlertDialog.Builder(this).setTitle("Pekerjaan").setItems(items, (d, w) -> {
-                JSONObject j = js.optJSONObject(w);
-                JSONObject coord = j.optJSONObject("coord");
-                eng.selectJob(j.optString("id"), j.optString("name"), coord == null ? "{}" : coord.toString());
-                job.setText(eng.s.jobName + " · " + eng.proj().name);
-                background(null, () -> { eng.refreshDesign(); return null; }, x -> toast("Desain pekerjaan terunduh"));
-            }).show();
-        }));
-
-        section("Syarat rekam titik");
-        CheckBox fixed = check("Hanya solusi Fixed", eng.s.lim.fixedOnly);
-        EditText ep = edit("Jumlah epoch dirata-rata", String.valueOf(eng.s.lim.epochs), INT);
-        EditText hr = edit("HRMS maks (m)", String.valueOf(eng.s.lim.maxHrms), NUM);
-        EditText vr = edit("VRMS maks (m)", String.valueOf(eng.s.lim.maxVrms), NUM);
-        EditText pd = edit("PDOP maks", String.valueOf(eng.s.lim.maxPdop), NUM);
-        EditText ms = edit("Satelit minimum", String.valueOf(eng.s.lim.minSats), INT);
-        EditText age = edit("Umur koreksi maks (s)", String.valueOf(eng.s.lim.maxAge), NUM);
-        CheckBox gst = check("Tolak bila receiver tidak mengirim GST (ketelitian)", eng.s.lim.requireGst);
-
-        section("Antena & tinggi");
-        EditText ant = edit("Tinggi antena vertikal ke ARP (m)", String.valueOf(eng.s.antHeight), NUM);
-        EditText pco = edit("Offset ARP ke pusat fase L1 (m, dari tabel antena; 0 bila receiver sudah memperhitungkannya)", String.valueOf(eng.s.antPco), NUM);
-        text("Pastikan tinggi antena di receiver sendiri diisi 0 agar tidak dikurangi dua kali.", 12, ORANGE, false);
-
-        section("Tinggi & geoid");
-        Engine.HeightCfg hc = eng.heightCfg();
-        TextView hst = liveText(13, DARK, false);
-        live.add(() -> hst.setText(eng.heightStatus()));
-        if (hc.fromJob) text("Pekerjaan ini sudah mengatur tinggi dan geoid dari drafter; setelan di bawah hanya dipakai di luar pekerjaan.", 12, BLUE, false);
-        text("Sumber tinggi", 12, Color.GRAY, false);
-        final Spinner hmode = new Spinner(this);
-        hmode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, java.util.Arrays.asList(Engine.HEIGHT_LABELS)));
-        hmode.setSelection(eng.s.heightMode);
-        content.addView(hmode);
-        text("File geoid", 12, Color.GRAY, false);
-        final List<String> gfiles = new ArrayList<>();
-        gfiles.add("EGM96 bawaan (wilayah Indonesia)");
-        gfiles.addAll(eng.geoidFiles());
-        final Spinner gsel = new Spinner(this);
-        gsel.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, gfiles));
-        int gi = eng.s.geoidFile.isEmpty() ? 0 : gfiles.indexOf(eng.s.geoidFile);
-        gsel.setSelection(Math.max(0, gi));
-        content.addView(gsel);
-        text("Mode interpolasi", 12, Color.GRAY, false);
-        final Spinner interp = new Spinner(this);
-        interp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, java.util.Arrays.asList(Engine.INTERP_LABELS)));
-        interp.setSelection(eng.s.geoidInterp);
-        content.addView(interp);
-        Runnable saveHeight = () -> {
-            eng.s.heightMode = hmode.getSelectedItemPosition();
-            int k = gsel.getSelectedItemPosition();
-            eng.s.geoidFile = k <= 0 ? "" : gfiles.get(k);
-            eng.s.geoidInterp = interp.getSelectedItemPosition();
-            eng.save();
-        };
-        button("Impor file geoid dari HP (.ggf / .gtx / .txt)", BLUE, v -> {
-            saveHeight.run();
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            startActivityForResult(i, REQ_OPEN_GEOID);
-        });
-        button("Ambil file geoid dari server", BLUE, v -> {
-            saveHeight.run();
-            final List<JSONObject> cand = new ArrayList<>();
-            for (JSONObject f : eng.files()) {
-                String n = f.optString("file_name").toLowerCase(Locale.ROOT);
-                if (n.endsWith(".ggf") || n.endsWith(".gtx") || n.endsWith(".txt") || n.endsWith(".asc") || n.endsWith(".csv")) cand.add(f);
-            }
-            if (cand.isEmpty()) { toast("Belum ada file geoid di pekerjaan ini (drafter unggah lewat tab File)"); return; }
-            String[] items = new String[cand.size()];
-            for (int i = 0; i < cand.size(); i++) items[i] = cand.get(i).optString("file_name") + "  (" + cand.get(i).optInt("size") / 1024 + " KB)";
-            new AlertDialog.Builder(this).setTitle("File geoid di server").setItems(items, (d, w) -> {
-                JSONObject f = cand.get(w);
-                background("Mengunduh " + f.optString("file_name") + "…", () -> { eng.downloadGeoid(f.optString("id"), f.optString("file_name")); return null; }, r -> {
-                    eng.s.geoidFile = f.optString("file_name"); eng.s.heightMode = Engine.H_GEOID; eng.save();
-                    toast("Geoid terpasang: " + f.optString("file_name"));
-                    show(4);
-                });
-            }).show();
-        });
-        EditText tol = edit("Toleransi stakeout (m)", String.valueOf(eng.s.stakeTol), NUM);
-        EditText url = edit("Alamat server", eng.s.serverUrl, TXT | InputType.TYPE_TEXT_VARIATION_URI);
-
-        button("Simpan setelan", GREEN, v -> {
-            eng.s.token = token.getText().toString().trim();
-            eng.s.lim.fixedOnly = fixed.isChecked();
-            eng.s.lim.epochs = Math.max(1, inum(ep, 5));
-            eng.s.lim.maxHrms = num(hr, 0.03);
-            eng.s.lim.maxVrms = num(vr, 0.05);
-            eng.s.lim.maxPdop = num(pd, 4);
-            eng.s.lim.minSats = inum(ms, 7);
-            eng.s.lim.maxAge = num(age, 10);
-            eng.s.lim.requireGst = gst.isChecked();
-            eng.s.antHeight = num(ant, 1.8);
-            eng.s.antPco = num(pco, 0);
-            saveHeight.run();
-            eng.s.stakeTol = num(tol, 0.02);
-            String u = url.getText().toString().trim();
-            eng.s.serverUrl = u.isEmpty() ? Defaults.SERVER_URL : u;
-            eng.save();
-            toast("Setelan disimpan");
-        });
-        button("Matikan layanan latar belakang", Color.GRAY, v -> {
-            eng.disconnectReceiver(); eng.stopNtrip(); RoverService.stop(this);
-        });
-        TextView ver = text("Survey Rover 1.0", 11, Color.GRAY, false);
-        ver.setGravity(Gravity.CENTER);
     }
 }

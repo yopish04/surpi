@@ -2,7 +2,7 @@ name: Screenshot Rover (emulator)
 
 on:
   push:
-    paths: ['.github/workflows/rover-screens.yml', '.github/scripts/rover-screens.sh']
+    paths: ['.github/workflows/rover-screens.yml', '.github/scripts/rover-screens.sh', 'rover-android/app/src/main/**']
   workflow_dispatch:
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/screenshots/rover-*.png
+          git add -A docs/screenshots
           git commit -m "Screenshot aplikasi rover dari emulator Android" || exit 0
           git pull --rebase origin "${{ github.ref_name }}"
           git push origin "HEAD:${{ github.ref_name }}"

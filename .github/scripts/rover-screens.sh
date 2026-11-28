@@ -1,35 +1,37 @@
 #!/usr/bin/env bash
-# Runs inside the Android emulator job: installs the rover APK, opens every tab and saves screenshots.
+# Runs inside the Android emulator job: installs the rover APK and saves a screenshot of each page.
+# The debug build accepts extras that open a page directly and start the receiver simulator
+# (there is no Bluetooth receiver in the emulator), so no screen coordinates are needed.
 set -u
 APK=rover-android/app/build/outputs/apk/debug/app-debug.apk
 OUT=docs/screenshots
 mkdir -p "$OUT"
+rm -f "$OUT"/rover-*.png
 adb install -r "$APK"
-adb shell am start -n id.survey.rover/.MainActivity
-sleep 8
 
-shot() { adb exec-out screencap -p > "$OUT/rover-$1.png"; echo "saved $1"; }
-
-# The app refreshes every 0.5 s, so uiautomator never sees an idle screen: tap the bottom tabs by position.
-# (edit: rerun) Pixel 4 profile: 1080 x 2280, tab bar centre at y = 2082.
-tab() {
-  case "$1" in
-    Koneksi) x=108 ;; Ukur) x=324 ;; Stakeout) x=539 ;; Data) x=756 ;; Setelan) x=971 ;;
-  esac
-  adb shell input tap $x 2082; sleep 2
+# shot <file> <wait s> [am start extras...]
+shot() {
+  name=$1; wait=$2; shift 2
+  adb shell am force-stop id.survey.rover
+  adb shell am start -n id.survey.rover/.MainActivity --ez demo true "$@" >/dev/null
+  sleep "$wait"
+  adb exec-out screencap -p > "$OUT/rover-$name.png"
+  echo "saved $name"
 }
 
-swipe_up() { adb shell input swipe 540 1500 540 500 400; sleep 1; }
-
-# first start without a token opens Setelan
-shot 5a-setelan-akun
-swipe_up; swipe_up; shot 5b-setelan-syarat
-swipe_up; swipe_up; shot 5c-setelan-tinggi-geoid
-swipe_up; swipe_up; shot 5d-setelan-antena
-
-tab Koneksi; shot 1a-koneksi-receiver
-swipe_up; swipe_up; shot 1b-koneksi-ntrip
-tab Ukur; shot 2-ukur
-tab Stakeout; shot 3a-stakeout-titik
-tab Data; shot 4-data
+shot 01-menu-proyek     8 --ei tab 0 --es screen MAIN
+shot 02-menu-perangkat  4 --ei tab 1 --es screen MAIN
+shot 03-menu-survei     4 --ei tab 2 --es screen MAIN
+shot 04-menu-alat       4 --ei tab 3 --es screen MAIN
+shot 05-ukur-titik     10 --es screen SURVEY
+shot 06-stakeout-titik 12 --es screen STAKE --es target PT-05
+shot 07-stakeout-garis 10 --es screen STAKE_LINE --es line AS-JALAN
+shot 08-status-gps      5 --es screen GPS
+shot 09-koneksi         4 --es screen CONNECT
+shot 10-ntrip           4 --es screen NTRIP
+shot 11-tinggi-geoid    4 --es screen HEIGHT
+shot 12-syarat-rekam    4 --es screen LIMITS
+shot 13-pekerjaan       4 --es screen JOB
+shot 14-cek-geoid       4 --es screen T_GEOID
+shot 15-akun            4 --es screen ACCOUNT
 ls -la "$OUT"

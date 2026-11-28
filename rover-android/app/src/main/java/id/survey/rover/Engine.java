@@ -390,6 +390,13 @@ public final class Engine {
         return h;
     }
 
+    /** Geoid undulation N at a position with the geoid file in force (job or phone), NaN outside it. */
+    public double geoidN(double lat, double lon) {
+        HeightCfg c = heightCfg();
+        Geoid g = loadedGeoid(c);
+        return g == null ? Double.NaN : g.undulation(lat, lon, Geoid.Mode.values()[Math.max(0, Math.min(2, c.interp))]);
+    }
+
     /** Human-readable state of the height settings, with N at the current position. */
     public String heightStatus() {
         HeightCfg c = heightCfg();
@@ -556,6 +563,12 @@ public final class Engine {
     public synchronized List<JSONObject> designPoints() { return new ArrayList<>(design); }
     public synchronized List<JSONObject> designLines() { return new ArrayList<>(lines); }
     public synchronized List<JSONObject> files() { return new ArrayList<>(files); }
+
+    /** Training / screenshot mode only (debug builds): design data kept in memory, never saved or uploaded. */
+    public synchronized void demoDesign(List<JSONObject> d, List<JSONObject> l) {
+        design.clear(); design.addAll(d);
+        lines.clear(); lines.addAll(l);
+    }
 
     public synchronized JSONObject findDesign(String name) {
         for (JSONObject d : design) if (name.equals(d.optString("name"))) return d;

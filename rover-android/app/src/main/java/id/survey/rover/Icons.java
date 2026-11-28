@@ -1,0 +1,221 @@
+package id.survey.rover;
+
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+
+/**
+ * Menu icons drawn in code: a round coloured badge with a white symbol (the field-controller
+ * look), or the bare symbol for the tab bar. All shapes are our own.
+ */
+public final class Icons {
+    private Icons() {}
+
+    public enum G {
+        RECEIVER, NTRIP, FOLDER, POINTS, EXPORT, FILE, KEY, GEAR, PIN, STAKE, LINE, CHECKLIST,
+        GEOID, ANTENNA, INVERSE, CONVERT, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
+    }
+
+    public static final int[] BLUE = {0xFF4CC8FF, 0xFF1E96EE};
+    public static final int[] ORANGE = {0xFFFFBA33, 0xFFFF8A1C};
+    public static final int[] GRAY = {0xFFA6A6A6, 0xFF6E6E6E};
+    public static final int[] GREEN = {0xFF4FD37A, 0xFF1E9E4A};
+
+    /** Round badge with a white symbol. */
+    public static Drawable badge(G g, int[] colors) { return new D(g, colors, 0xFFFFFFFF, true); }
+
+    /** Bare symbol in one colour (tab bar). */
+    public static Drawable glyph(G g, int color) { return new D(g, null, color, false); }
+
+    static final class D extends Drawable {
+        final G g; final int[] colors; final int ink; final boolean round;
+        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), solid = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        D(G g, int[] colors, int ink, boolean round) {
+            this.g = g; this.colors = colors; this.ink = ink; this.round = round;
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
+            line.setColor(ink);
+            solid.setStyle(Paint.Style.FILL);
+            solid.setColor(ink);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float size = Math.min(b.width(), b.height());
+            float ox = b.left + (b.width() - size) / 2f, oy = b.top + (b.height() - size) / 2f;
+            if (round) {
+                fill.setShader(new LinearGradient(ox, oy, ox + size, oy + size, colors[0], colors[1], Shader.TileMode.CLAMP));
+                c.drawCircle(ox + size / 2f, oy + size / 2f, size / 2f, fill);
+                // the symbol sits in the inner 56 % of the badge
+                float inner = size * 0.56f;
+                drawGlyph(c, ox + (size - inner) / 2f, oy + (size - inner) / 2f, inner);
+            } else {
+                drawGlyph(c, ox, oy, size);
+            }
+        }
+
+        private float X, Y, S;
+        private float x(float u) { return X + u * S / 100f; }
+        private float y(float v) { return Y + v * S / 100f; }
+        private float d(float v) { return v * S / 100f; }
+        private RectF r(float l, float t, float rr, float bb) { return new RectF(x(l), y(t), x(rr), y(bb)); }
+
+        private void drawGlyph(Canvas c, float ox, float oy, float size) {
+            X = ox; Y = oy; S = size;
+            line.setStrokeWidth(d(7));
+            Path p = new Path();
+            switch (g) {
+                case RECEIVER: case DEVICE_TAB:
+                    c.drawRoundRect(r(18, 8, 82, 30), d(10), d(10), solid);       // dome
+                    c.drawRect(r(26, 30, 74, 50), solid);                          // body
+                    c.drawLine(x(50), y(50), x(50), y(94), line);                  // pole
+                    break;
+                case NTRIP:
+                    c.drawLine(x(50), y(40), x(50), y(94), line);
+                    c.drawLine(x(30), y(94), x(70), y(94), line);
+                    c.drawCircle(x(50), y(32), d(7), solid);
+                    c.drawArc(r(28, 10, 72, 54), 200, 140, false, line);
+                    c.drawArc(r(12, -6, 88, 70), 205, 130, false, line);
+                    break;
+                case FOLDER: case PROJECT_TAB:
+                    p.moveTo(x(8), y(22)); p.lineTo(x(38), y(22)); p.lineTo(x(46), y(32)); p.lineTo(x(92), y(32));
+                    p.lineTo(x(92), y(84)); p.lineTo(x(8), y(84)); p.close();
+                    c.drawPath(p, solid);
+                    if (g == G.FOLDER) {
+                        Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG); cut.setColor(colors[1]); cut.setStyle(Paint.Style.STROKE);
+                        cut.setStrokeWidth(d(7)); cut.setStrokeCap(Paint.Cap.ROUND);
+                        c.drawLine(x(50), y(46), x(50), y(72), cut); c.drawLine(x(37), y(59), x(63), y(59), cut);
+                    }
+                    break;
+                case POINTS:
+                    c.drawRoundRect(r(8, 8, 92, 92), d(10), d(10), line);
+                    c.drawLine(x(8), y(36), x(92), y(36), line); c.drawLine(x(8), y(64), x(92), y(64), line);
+                    c.drawLine(x(36), y(8), x(36), y(92), line); c.drawLine(x(64), y(8), x(64), y(92), line);
+                    c.drawCircle(x(64), y(36), d(11), solid);
+                    break;
+                case EXPORT:
+                    c.drawRoundRect(r(10, 40, 90, 92), d(6), d(6), line);
+                    c.drawLine(x(50), y(66), x(50), y(8), line);
+                    c.drawLine(x(32), y(26), x(50), y(8), line); c.drawLine(x(68), y(26), x(50), y(8), line);
+                    break;
+                case FILE:
+                    p.moveTo(x(18), y(6)); p.lineTo(x(62), y(6)); p.lineTo(x(84), y(28)); p.lineTo(x(84), y(94)); p.lineTo(x(18), y(94)); p.close();
+                    c.drawPath(p, line);
+                    c.drawLine(x(32), y(50), x(70), y(50), line); c.drawLine(x(32), y(70), x(70), y(70), line);
+                    break;
+                case KEY:
+                    c.drawCircle(x(30), y(50), d(18), line);
+                    c.drawLine(x(48), y(50), x(92), y(50), line);
+                    c.drawLine(x(78), y(50), x(78), y(66), line); c.drawLine(x(90), y(50), x(90), y(62), line);
+                    break;
+                case GEAR: {
+                    c.drawCircle(x(50), y(50), d(26), line);
+                    c.drawCircle(x(50), y(50), d(9), solid);
+                    for (int i = 0; i < 8; i++) {
+                        double a = Math.PI / 4 * i;
+                        c.drawLine(x(50 + 30 * (float) Math.cos(a)), y(50 + 30 * (float) Math.sin(a)),
+                                x(50 + 44 * (float) Math.cos(a)), y(50 + 44 * (float) Math.sin(a)), line);
+                    }
+                    break;
+                }
+                case PIN: case SURVEY_TAB:
+                    pin(c, 50, 8, 34);
+                    c.drawLine(x(20), y(94), x(80), y(94), line);
+                    break;
+                case STAKE:
+                    pin(c, 50, 4, 30);
+                    c.drawLine(x(12), y(86), x(88), y(86), line);
+                    c.drawLine(x(50), y(74), x(50), y(98), line);
+                    break;
+                case LINE:
+                    p.moveTo(x(6), y(88)); p.lineTo(x(36), y(60)); p.lineTo(x(60), y(74)); p.lineTo(x(94), y(40));
+                    c.drawPath(p, line);
+                    pin(c, 60, 6, 22);
+                    break;
+                case CHECKLIST:
+                    for (int i = 0; i < 3; i++) {
+                        float yy = 20 + i * 30;
+                        c.drawLine(x(10), y(yy), x(18), y(yy + 8), line); c.drawLine(x(18), y(yy + 8), x(30), y(yy - 6), line);
+                        c.drawLine(x(42), y(yy), x(92), y(yy), line);
+                    }
+                    break;
+                case GEOID:
+                    c.drawOval(r(6, 44, 94, 92), line);
+                    p.moveTo(x(6), y(40)); p.cubicTo(x(30), y(14), x(50), y(54), x(70), y(26)); p.quadTo(x(82), y(12), x(94), y(30));
+                    c.drawPath(p, line);
+                    break;
+                case ANTENNA:
+                    c.drawRoundRect(r(30, 6, 70, 22), d(6), d(6), solid);
+                    c.drawLine(x(50), y(22), x(50), y(94), line);
+                    c.drawLine(x(80), y(14), x(80), y(94), line);
+                    c.drawLine(x(72), y(24), x(80), y(14), line); c.drawLine(x(88), y(24), x(80), y(14), line);
+                    c.drawLine(x(72), y(84), x(80), y(94), line); c.drawLine(x(88), y(84), x(80), y(94), line);
+                    break;
+                case INVERSE:
+                    c.drawCircle(x(16), y(80), d(10), solid); c.drawCircle(x(84), y(20), d(10), solid);
+                    c.drawLine(x(26), y(72), x(72), y(30), line);
+                    c.drawLine(x(16), y(20), x(16), y(50), line); c.drawLine(x(16), y(20), x(30), y(34), line);
+                    break;
+                case CONVERT:
+                    c.drawLine(x(10), y(32), x(86), y(32), line); c.drawLine(x(70), y(16), x(86), y(32), line); c.drawLine(x(70), y(48), x(86), y(32), line);
+                    c.drawLine(x(90), y(70), x(14), y(70), line); c.drawLine(x(30), y(54), x(14), y(70), line); c.drawLine(x(30), y(86), x(14), y(70), line);
+                    break;
+                case SAT: case TOOLS_TAB:
+                    if (g == G.SAT) {
+                        c.drawRect(r(38, 38, 62, 62), solid);
+                        c.drawRect(r(6, 42, 30, 58), line); c.drawRect(r(70, 42, 94, 58), line);
+                        c.drawLine(x(30), y(50), x(38), y(50), line); c.drawLine(x(62), y(50), x(70), y(50), line);
+                        c.drawArc(r(30, 64, 70, 96), 20, 140, false, line);
+                    } else {
+                        c.drawRoundRect(r(12, 6, 88, 94), d(8), d(8), line);
+                        c.drawLine(x(30), y(30), x(70), y(30), line); c.drawLine(x(50), y(14), x(50), y(46), line);
+                        c.drawLine(x(30), y(70), x(70), y(70), line);
+                    }
+                    break;
+                case INFO:
+                    c.drawCircle(x(50), y(50), d(42), line);
+                    c.drawCircle(x(50), y(28), d(6), solid);
+                    c.drawLine(x(50), y(44), x(50), y(76), line);
+                    break;
+                case CMD:
+                    c.drawRoundRect(r(6, 14, 94, 86), d(8), d(8), line);
+                    c.drawLine(x(22), y(36), x(40), y(50), line); c.drawLine(x(40), y(50), x(22), y(64), line);
+                    c.drawLine(x(50), y(66), x(76), y(66), line);
+                    break;
+                case SYNC:
+                    c.drawArc(r(14, 14, 86, 86), 200, 230, false, line);
+                    c.drawLine(x(80), y(70), x(90), y(84), line); c.drawLine(x(80), y(70), x(66), y(78), line);
+                    break;
+            }
+        }
+
+        private void pin(Canvas c, float cx, float top, float w) {
+            Path p = new Path();
+            float rr = w / 2f;
+            p.addCircle(x(cx), y(top + rr), d(rr), Path.Direction.CW);
+            c.drawPath(p, solid);
+            Path tip = new Path();
+            tip.moveTo(x(cx - rr * 0.82f), y(top + rr * 1.5f));
+            tip.lineTo(x(cx), y(top + w * 1.9f));
+            tip.lineTo(x(cx + rr * 0.82f), y(top + rr * 1.5f));
+            tip.close();
+            c.drawPath(tip, solid);
+            Paint hole = new Paint(Paint.ANTI_ALIAS_FLAG);
+            hole.setColor(colors == null ? 0xFF333333 : colors[1]);
+            c.drawCircle(x(cx), y(top + rr), d(rr * 0.42f), hole);
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+}
