@@ -32,10 +32,15 @@ shot 10-ntrip           4 --es screen NTRIP
 shot 11-tinggi-geoid    4 --es screen HEIGHT
 shot 12-syarat-rekam    4 --es screen LIMITS
 shot 13-pekerjaan       4 --es screen JOB
-shot 14-cek-geoid       4 --es screen T_GEOID
+shot 14-cek-geoid       4 --es screen COGO --ei tool 19
 shot 15-akun            4 --es screen ACCOUNT
 shot 16-kalibrasi-lokal 5 --es screen CALIB
 shot 17-titik-ukur      4 --es screen POINTS
 shot 18-peta-latar      6 --es screen BASEMAP
 shot 19-stakeout-jalan 12 --es screen STAKE_ROAD --es line AS-JALAN
+shot 20-cogo-azimut     6 --es screen COGO --ei tool 1 --ez cogodemo true
+shot 21-cogo-luas       6 --es screen COGO --ei tool 12 --ez cogodemo true
+shot 22-cogo-bagi-luas  6 --es screen COGO --ei tool 13 --ez cogodemo true
+shot 23-cogo-volume     6 --es screen COGO --ei tool 14 --ez cogodemo true
+shot 24-cogo-tikungan   6 --es screen COGO --ei tool 18 --ez cogodemo true
 ls -la "$OUT"

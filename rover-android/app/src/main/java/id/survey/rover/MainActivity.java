@@ -64,16 +64,16 @@ public class MainActivity extends Activity {
         MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP,
         CONNECT, NTRIP, GPS, CMD, ANTENNA,
         SURVEY, STAKE, STAKE_LINE, STAKE_ROAD, LIMITS, HEIGHT, CALIB,
-        T_INVERSE, T_CONVERT, T_GEOID
+        COGO
     }
 
     private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4, REQ_OPEN_DXF = 5;
-    private static final int TITLE = 0xFF333333, TITLE_TEXT = 0xFFE5E9EC, PAGE = 0xFFF2F3F5, INK = 0xFF323232,
+    static final int TITLE = 0xFF333333, TITLE_TEXT = 0xFFE5E9EC, PAGE = 0xFFF2F3F5, INK = 0xFF323232,
             BLUE = 0xFF436EEE, GREEN = 0xFF1E8E3E, RED = 0xFFD03030, ORANGE = 0xFFE08A00, MUTED = 0xFF70747A, LINE = 0xFFC9CACB;
 
-    private Engine eng;
+    Engine eng;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final List<Runnable> live = new ArrayList<>();
+    final List<Runnable> live = new ArrayList<>();
     private final ArrayList<S> stack = new ArrayList<>();
     private int tab = 0;
 
@@ -81,10 +81,11 @@ public class MainActivity extends Activity {
     private StatusView status;
     private FrameLayout body;
     private LinearLayout tabBar;
-    private LinearLayout content;          // where the form helpers add views
+    LinearLayout content;          // where the form helpers add views
     private SiteMapView map;
     private byte[] pendingFile;
     private String stakeTarget, stakeLine;
+    private int cogoTool = 0;
 
     // ---------------- set-up ----------------
     @Override protected void onCreate(Bundle b) {
@@ -143,6 +144,7 @@ public class MainActivity extends Activity {
             tab = Math.max(0, Math.min(3, in.getIntExtra("tab", 0)));
             stakeTarget = in.getStringExtra("target");
             stakeLine = in.getStringExtra("line");
+            cogoTool = Math.max(0, Math.min(CogoPages.NAMES.length - 1, in.getIntExtra("tool", 0)));
         }
         render();
         if (start != null && Demo.allowed(this)) {
@@ -177,7 +179,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------------- navigation ----------------
-    private void open(S s) { stack.add(s); render(); }
+    void open(S s) { stack.add(s); render(); }
     private void back() { if (stack.size() > 1) { stack.remove(stack.size() - 1); render(); } }
     private S screen() { return stack.get(stack.size() - 1); }
 
@@ -201,14 +203,11 @@ public class MainActivity extends Activity {
             case BASEMAP: return "Peta Latar (DXF)";
             case STAKE_ROAD: return "Stakeout Jalan";
             case CALIB: return "Kalibrasi Lokal";
-            case T_INVERSE: return "Inverse";
-            case T_CONVERT: return "Konversi Koordinat";
-            case T_GEOID: return "Cek Geoid";
             default: return "";
         }
     }
 
-    private void render() {
+    void render() {
         live.clear();
         body.removeAllViews();
         map = null;
@@ -216,7 +215,7 @@ public class MainActivity extends Activity {
         boolean main = s == S.MAIN;
         backBtn.setVisibility(main ? View.GONE : View.VISIBLE);
         tabBar.setVisibility(main ? View.VISIBLE : View.GONE);
-        titleText.setText(main ? (eng.s.jobName.isEmpty() ? "Survey Rover" : eng.s.jobName) : titleOf(s));
+        titleText.setText(main ? (eng.s.jobName.isEmpty() ? "Survey Rover" : eng.s.jobName) : s == S.COGO ? CogoPages.NAMES[cogoTool] : titleOf(s));
         titleText.setTextSize(main ? 16 : 19);
         switch (s) {
             case MAIN: mainMenu(); break;
@@ -265,9 +264,10 @@ public class MainActivity extends Activity {
                 l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
                 break;
             default:
-                l.add(new Item("Inverse", Icons.G.INVERSE, Icons.BLUE, () -> open(S.T_INVERSE)));
-                l.add(new Item("Konversi Koordinat", Icons.G.CONVERT, Icons.BLUE, () -> open(S.T_CONVERT)));
-                l.add(new Item("Cek Geoid", Icons.G.GEOID, Icons.BLUE, () -> open(S.T_GEOID)));
+                for (int k = 0; k < CogoPages.NAMES.length; k++) {
+                    final int tool = k;
+                    l.add(new Item(CogoPages.NAMES[k], CogoPages.GLYPHS[k], k == 0 ? Icons.GRAY : Icons.BLUE, () -> { cogoTool = tool; open(S.COGO); }));
+                }
                 break;
         }
         return l;
@@ -339,9 +339,9 @@ public class MainActivity extends Activity {
     }
 
     // ---------------- small helpers ----------------
-    private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+    int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
-    private TextView text(String s, float size, int color, boolean bold) {
+    TextView text(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(size); t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -350,19 +350,19 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private TextView section(String s) {
+    TextView section(String s) {
         TextView t = text(s, 13, MUTED, false);
         t.setPadding(0, dp(16), 0, dp(4));
         return t;
     }
 
-    private TextView liveText(float size, int color, boolean mono) {
+    TextView liveText(float size, int color, boolean mono) {
         TextView t = text("", size, color, false);
         if (mono) t.setTypeface(Typeface.MONOSPACE);
         return t;
     }
 
-    private EditText edit(String label, String value, int type) {
+    EditText edit(String label, String value, int type) {
         text(label, 12, MUTED, false);
         EditText e = new EditText(this);
         e.setText(value);
@@ -373,11 +373,11 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    private static final int NUM = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
-    private static final int INT = InputType.TYPE_CLASS_NUMBER;
-    private static final int TXT = InputType.TYPE_CLASS_TEXT;
+    static final int NUM = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED;
+    static final int INT = InputType.TYPE_CLASS_NUMBER;
+    static final int TXT = InputType.TYPE_CLASS_TEXT;
 
-    private Button styled(String label, int color) {
+    Button styled(String label, int color) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
@@ -387,7 +387,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private Button button(String label, int color, View.OnClickListener l) {
+    Button button(String label, int color, View.OnClickListener l) {
         Button b = styled(label, color);
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46));
@@ -396,14 +396,14 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private CheckBox check(String label, boolean v) {
+    CheckBox check(String label, boolean v) {
         CheckBox c = new CheckBox(this);
         c.setText(label); c.setChecked(v); c.setTextColor(INK);
         content.addView(c);
         return c;
     }
 
-    private void valueRow(String label, String value) {
+    void valueRow(String label, String value) {
         LinearLayout r = new LinearLayout(this);
         r.setPadding(0, dp(7), 0, dp(7));
         TextView a = new TextView(this); a.setText(label); a.setTextColor(MUTED); a.setTextSize(14);
@@ -416,20 +416,20 @@ public class MainActivity extends Activity {
         content.addView(l, new LinearLayout.LayoutParams(-1, 1));
     }
 
-    private static double num(EditText e, double dflt) {
+    static double num(EditText e, double dflt) {
         try { return Double.parseDouble(e.getText().toString().trim().replace(',', '.')); } catch (Exception x) { return dflt; }
     }
 
-    private static int inum(EditText e, int dflt) {
+    static int inum(EditText e, int dflt) {
         try { return Integer.parseInt(e.getText().toString().trim()); } catch (Exception x) { return dflt; }
     }
 
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
-    private interface Work { Object run() throws Exception; }
-    private interface Done { void ok(Object result); }
+    interface Work { Object run() throws Exception; }
+    interface Done { void ok(Object result); }
 
-    private void background(String busy, Work w, Done d) {
+    void background(String busy, Work w, Done d) {
         if (busy != null) Toast.makeText(this, busy, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
@@ -441,8 +441,8 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private static String f3(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.3f", v); }
-    private static String f1(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.1f", v); }
+    static String f3(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.3f", v); }
+    static String f1(double v) { return Double.isNaN(v) ? "-" : String.format(Locale.US, "%.1f", v); }
 
     // ---------------- form pages ----------------
     private void form(S s) {
@@ -468,9 +468,15 @@ public class MainActivity extends Activity {
             case HEIGHT: pageHeight(); break;
             case CALIB: pageCalib(); break;
             case BASEMAP: pageBasemap(); break;
-            case T_INVERSE: pageInverse(); break;
-            case T_CONVERT: pageConvert(); break;
-            case T_GEOID: pageGeoidTool(); break;
+            case COGO: {
+                CogoPages cp = new CogoPages(this);
+                cp.show(cogoTool);
+                if (Demo.allowed(this) && getIntent() != null && getIntent().getBooleanExtra("cogodemo", false)) {
+                    final int t = cogoTool;
+                    ui.postDelayed(() -> cp.demo(t), 1500);
+                }
+                break;
+            }
             default: break;
         }
     }
@@ -764,67 +770,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    // ---- Alat ----
-    private double[] parsePointOrNE(String nameOrNE) {
-        String t = nameOrNE.trim();
-        for (JSONObject d : eng.designPoints()) if (d.optString("name").equals(t)) return new double[]{d.optDouble("n"), d.optDouble("e")};
-        JSONArray a = eng.localPoints();
-        for (int i = a.length() - 1; i >= 0; i--) if (a.optJSONObject(i).optString("name").equals(t)) return new double[]{a.optJSONObject(i).optDouble("n"), a.optJSONObject(i).optDouble("e")};
-        String[] f = t.split("[,;\\s]+");
-        if (f.length >= 2) try { return new double[]{Double.parseDouble(f[0]), Double.parseDouble(f[1])}; } catch (Exception ignored) {}
-        return null;
-    }
-
-    private void pageInverse() {
-        text("Isi nama titik (desain atau ukuran) atau \"N, E\".", 13, MUTED, false);
-        EditText a = edit("Titik awal", "", TXT);
-        EditText b = edit("Titik akhir", "", TXT);
-        TextView out = liveText(17, INK, true);
-        button("Hitung", BLUE, v -> {
-            double[] p = parsePointOrNE(a.getText().toString()), q = parsePointOrNE(b.getText().toString());
-            if (p == null || q == null) { toast("Titik tidak ditemukan"); return; }
-            double[] inv = Geo.inverse(p[0], p[1], q[0], q[1]);
-            out.setText(String.format(Locale.US, "Jarak datar  %.3f m\nAzimut      %s\nΔN %.3f   ΔE %.3f", inv[1], Geo.dms(inv[0]), q[0] - p[0], q[1] - p[1]));
-        });
-    }
-
-    private void pageConvert() {
-        text("Sistem: " + eng.proj().name, 14, INK, true);
-        section("Geografis → grid");
-        EditText lat = edit("Lintang (derajat desimal)", "", NUM);
-        EditText lon = edit("Bujur (derajat desimal)", "", NUM);
-        TextView o1 = liveText(16, INK, true);
-        button("Ke N, E", BLUE, v -> {
-            double[] ne = Geo.toGrid(eng.proj(), num(lat, Double.NaN), num(lon, Double.NaN));
-            o1.setText(String.format(Locale.US, "N %.4f\nE %.4f", ne[0], ne[1]));
-        });
-        section("Grid → geografis");
-        EditText n = edit("N (m)", "", NUM);
-        EditText e = edit("E (m)", "", NUM);
-        TextView o2 = liveText(16, INK, true);
-        button("Ke lintang, bujur", BLUE, v -> {
-            double[] g = Geo.toGeo(eng.proj(), num(n, Double.NaN), num(e, Double.NaN));
-            o2.setText(String.format(Locale.US, "%.9f, %.9f\n%s  %s", g[0], g[1], Geo.dms(g[0]), Geo.dms(g[1])));
-        });
-        button("Isi dengan posisi sekarang", 0xFF606A78, v -> {
-            Nmea.Fix f = eng.nmea.snapshot();
-            if (Double.isNaN(f.lat)) { toast("Belum ada posisi"); return; }
-            lat.setText(String.format(Locale.US, "%.9f", f.lat)); lon.setText(String.format(Locale.US, "%.9f", f.lon));
-        });
-    }
-
-    private void pageGeoidTool() {
-        TextView hst = liveText(13, MUTED, false);
-        live.add(() -> hst.setText(eng.heightStatus()));
-        EditText lat = edit("Lintang (derajat desimal)", "-6.175392", NUM);
-        EditText lon = edit("Bujur (derajat desimal)", "106.827153", NUM);
-        TextView out = liveText(18, INK, true);
-        button("Hitung N", BLUE, v -> {
-            double gn = eng.geoidN(num(lat, Double.NaN), num(lon, Double.NaN));
-            out.setText(Double.isNaN(gn) ? "Di luar grid geoid" : String.format(Locale.US, "N = %.3f m\nTinggi ortometrik = tinggi elipsoid − N", gn));
-        });
-    }
-
     // ---------------- map pages: survey and stakeout ----------------
     private LinearLayout mapPage() {
         FrameLayout frame = new FrameLayout(this);
@@ -906,7 +851,7 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private EditText inlineEdit(LinearLayout row, String label, String value, int type, float weight) {
+    EditText inlineEdit(LinearLayout row, String label, String value, int type, float weight) {
         TextView l = new TextView(this);
         l.setText(label); l.setTextSize(12.5f); l.setTextColor(MUTED);
         l.setPadding(0, 0, dp(4), 0);
@@ -917,7 +862,7 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    private LinearLayout row() {
+    LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -925,7 +870,7 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    private void buttonPair(String a, int ca, View.OnClickListener la, String b, int cb, View.OnClickListener lb) {
+    void buttonPair(String a, int ca, View.OnClickListener la, String b, int cb, View.OnClickListener lb) {
         LinearLayout r = row();
         Button x = styled(a, ca); x.setOnClickListener(la);
         Button y = styled(b, cb); y.setOnClickListener(lb);

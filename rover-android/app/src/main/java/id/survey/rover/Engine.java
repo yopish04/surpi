@@ -513,6 +513,74 @@ public final class Engine {
                 .put("count", t.count).put("rms", t.rms).put("scale_ppm", t.scalePpm()).put("rot_deg", t.rotationDeg());
     }
 
+    /** Local grid back to the GNSS grid (inverse of the local calibration). */
+    public double[] unlocalize(double n, double e) {
+        Helmert2D h = horizontal();
+        return h == null ? new double[]{n, e} : h.inverse(n, e);
+    }
+
+    /** Local grid of the job to lat/lon (deg). */
+    public double[] gridToGeo(double n, double e) {
+        double[] r = unlocalize(n, e);
+        return Geo.toGeo(proj(), r[0], r[1]);
+    }
+
+    /** Lat/lon (deg) to the local grid of the job. */
+    public double[] geoToGrid(double lat, double lon) {
+        double[] g = Geo.toGrid(proj(), lat, lon);
+        return localize(g[0], g[1]);
+    }
+
+    /**
+     * A named point for the tools: measured or computed on this phone, or a design point.
+     * Returns {n, e, z, lat, lon} (z, lat, lon may be NaN), or null.
+     */
+    public synchronized double[] lookup(String name) {
+        if (name == null || name.trim().isEmpty()) return null;
+        String t = name.trim();
+        JSONArray a = localPoints();
+        for (int i = a.length() - 1; i >= 0; i--) {
+            JSONObject p = a.optJSONObject(i);
+            if (t.equals(p.optString("name")))
+                return new double[]{p.optDouble("n"), p.optDouble("e"), p.isNull("z") ? Double.NaN : p.optDouble("z"),
+                        p.optDouble("lat", Double.NaN), p.optDouble("lon", Double.NaN)};
+        }
+        for (JSONObject d : design) if (t.equals(d.optString("name")))
+            return new double[]{d.optDouble("n"), d.optDouble("e"), d.isNull("z") || !d.has("z") ? Double.NaN : d.optDouble("z"), Double.NaN, Double.NaN};
+        return null;
+    }
+
+    /** Names for the point pickers: points of this phone (newest first), then design points. */
+    public synchronized List<String> pointNames() {
+        List<String> out = new ArrayList<>();
+        JSONArray a = localPoints();
+        for (int i = a.length() - 1; i >= 0; i--) out.add(a.optJSONObject(i).optString("name"));
+        for (JSONObject d : design) if (!out.contains(d.optString("name"))) out.add(d.optString("name"));
+        return out;
+    }
+
+    /** Store a point computed with the tools (kind "hitung"); it is sent to the server like a measured point. */
+    public void saveCalcPoint(String name, String code, double n, double e, double z) throws IOException {
+        if (name == null || name.trim().isEmpty()) throw new IOException("Nama titik kosong");
+        if (nameExists(name.trim()) ) throw new IOException("Nama " + name.trim() + " sudah dipakai");
+        JSONObject p = new JSONObject();
+        try {
+            double[] g = gridToGeo(n, e);
+            p.put("uid", UUID.randomUUID().toString()).put("name", name.trim()).put("code", code == null ? "" : code).put("kind", "hitung")
+             .put("n", n).put("e", e).put("z", num(z)).put("lat", g[0]).put("lon", g[1]).put("geom", "point").put("feature", "")
+             .put("epochs", 0).put("solution", 0).put("measured_at", isoNow()).put("job_id", s.jobId).put("synced", false);
+        } catch (JSONException x) { throw new IOException(x.getMessage()); }
+        synchronized (this) {
+            File f = file("points_" + (s.jobId.isEmpty() ? "nojob" : s.jobId) + ".json");
+            JSONArray all = readArray(f);
+            all.put(p);
+            writeArray(f, all);
+            JSONArray q = readArray(file("queue.json"));
+            q.put(p);
+            writeArray(file("queue.json"), q);
+        }
+    }
+
     public double[] localize(double n, double e) {
         Helmert2D h = horizontal();
         return h == null ? new double[]{n, e} : h.apply(n, e);

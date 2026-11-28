@@ -20,7 +20,7 @@ public final class Icons {
 
     public enum G {
         RECEIVER, NTRIP, FOLDER, POINTS, EXPORT, FILE, KEY, GEAR, PIN, STAKE, LINE, CHECKLIST,
-        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, LAYERS, ROAD, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
+        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, LAYERS, ROAD, CALC, ANGLE, BISECT, PERP, OFFSETPT, EXTEND, DIVIDE, CROSS, POLAR, FWD, DISTX, AREACUT, VOLUME, GLOBE, SCALE, CURVE, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
     }
 
     public static final int[] BLUE = {0xFF4CC8FF, 0xFF1E96EE};
@@ -36,7 +36,7 @@ public final class Icons {
 
     static final class D extends Drawable {
         final G g; final int[] colors; final int ink; final boolean round;
-        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), solid = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), solid = new Paint(Paint.ANTI_ALIAS_FLAG), fillLight = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         D(G g, int[] colors, int ink, boolean round) {
             this.g = g; this.colors = colors; this.ink = ink; this.round = round;
@@ -46,6 +46,8 @@ public final class Icons {
             line.setColor(ink);
             solid.setStyle(Paint.Style.FILL);
             solid.setColor(ink);
+            fillLight.setStyle(Paint.Style.FILL);
+            fillLight.setColor((ink & 0x00FFFFFF) | 0x66000000);
         }
 
         @Override public void draw(Canvas c) {
@@ -164,6 +166,82 @@ public final class Icons {
                     c.drawCircle(x(16), y(80), d(10), solid); c.drawCircle(x(84), y(20), d(10), solid);
                     c.drawLine(x(26), y(72), x(72), y(30), line);
                     c.drawLine(x(16), y(20), x(16), y(50), line); c.drawLine(x(16), y(20), x(30), y(34), line);
+                    break;
+                case CALC:
+                    c.drawRoundRect(r(20, 8, 80, 92), d(8), d(8), line);
+                    c.drawRect(r(30, 18, 70, 36), solid);
+                    for (int gy = 0; gy < 3; gy++) for (int gx = 0; gx < 3; gx++) c.drawCircle(x(34 + gx * 16), y(52 + gy * 14), d(4.5f), solid);
+                    break;
+                case ANGLE:
+                    c.drawLine(x(16), y(84), x(88), y(84), line); c.drawLine(x(16), y(84), x(70), y(18), line);
+                    c.drawArc(r(-14, 54, 46, 114), -50, 50, false, line);
+                    break;
+                case BISECT:
+                    c.drawLine(x(14), y(86), x(88), y(86), line); c.drawLine(x(14), y(86), x(56), y(14), line);
+                    c.drawLine(x(14), y(86), x(86), y(44), line); c.drawCircle(x(86), y(44), d(7), solid);
+                    break;
+                case PERP:
+                    c.drawLine(x(10), y(78), x(90), y(78), line); c.drawLine(x(52), y(78), x(52), y(24), line);
+                    c.drawCircle(x(52), y(20), d(8), solid); c.drawLine(x(52), y(66), x(64), y(66), line); c.drawLine(x(64), y(66), x(64), y(78), line);
+                    break;
+                case OFFSETPT:
+                    c.drawLine(x(10), y(70), x(90), y(70), line); c.drawCircle(x(10), y(70), d(6), solid); c.drawCircle(x(90), y(70), d(6), solid);
+                    c.drawLine(x(58), y(70), x(58), y(30), line); c.drawLine(x(50), y(38), x(58), y(30), line); c.drawLine(x(66), y(38), x(58), y(30), line);
+                    c.drawCircle(x(58), y(20), d(8), solid);
+                    break;
+                case EXTEND:
+                    c.drawCircle(x(14), y(70), d(7), solid); c.drawCircle(x(48), y(52), d(7), solid);
+                    c.drawLine(x(14), y(70), x(48), y(52), line);
+                    for (int k = 0; k < 3; k++) c.drawLine(x(56 + k * 12), y(48 - k * 6.4f), x(62 + k * 12), y(44.8f - k * 6.4f), line);
+                    c.drawCircle(x(88), y(30), d(7), solid);
+                    break;
+                case DIVIDE:
+                    c.drawLine(x(10), y(50), x(90), y(50), line);
+                    for (int k = 0; k < 5; k++) c.drawCircle(x(10 + k * 20), y(50), d(k == 0 || k == 4 ? 8 : 5), solid);
+                    break;
+                case CROSS:
+                    c.drawLine(x(12), y(16), x(88), y(84), line); c.drawLine(x(12), y(84), x(88), y(16), line);
+                    c.drawCircle(x(50), y(50), d(9), solid);
+                    break;
+                case POLAR:
+                    c.drawCircle(x(22), y(78), d(8), solid); c.drawLine(x(22), y(78), x(22), y(14), line);
+                    c.drawLine(x(22), y(78), x(82), y(32), line); c.drawCircle(x(82), y(32), d(8), solid);
+                    c.drawArc(r(2, 42, 42, 114), -90, 52, false, line);
+                    break;
+                case FWD:
+                    c.drawCircle(x(14), y(84), d(7), solid); c.drawCircle(x(86), y(84), d(7), solid);
+                    c.drawLine(x(14), y(84), x(86), y(84), line);
+                    c.drawLine(x(14), y(84), x(50), y(20), line); c.drawLine(x(86), y(84), x(50), y(20), line);
+                    c.drawCircle(x(50), y(18), d(8), solid);
+                    break;
+                case DISTX:
+                    c.drawCircle(x(30), y(60), d(26), line); c.drawCircle(x(70), y(60), d(26), line);
+                    c.drawCircle(x(50), y(42), d(7), solid);
+                    break;
+                case AREACUT:
+                    c.drawRect(r(12, 16, 88, 84), line);
+                    c.drawLine(x(46), y(16), x(62), y(84), line);
+                    c.drawRect(r(12, 16, 46, 84), fillLight);
+                    break;
+                case VOLUME: {
+                    Path v = new Path();
+                    v.moveTo(x(10), y(70)); v.lineTo(x(30), y(40)); v.lineTo(x(50), y(56)); v.lineTo(x(70), y(28)); v.lineTo(x(90), y(60));
+                    c.drawPath(v, line);
+                    c.drawLine(x(10), y(70), x(10), y(88), line); c.drawLine(x(90), y(60), x(90), y(88), line); c.drawLine(x(10), y(88), x(90), y(88), line);
+                    break;
+                }
+                case GLOBE:
+                    c.drawCircle(x(50), y(50), d(38), line); c.drawOval(r(32, 12, 68, 88), line);
+                    c.drawLine(x(12), y(50), x(88), y(50), line);
+                    break;
+                case SCALE:
+                    c.drawRect(r(8, 38, 92, 62), line);
+                    for (int k = 0; k < 6; k++) c.drawLine(x(18 + k * 14), y(38), x(18 + k * 14), y(k % 2 == 0 ? 54 : 48), line);
+                    break;
+                case CURVE:
+                    c.drawArc(r(10, 30, 130, 150), 180, 90, false, line);
+                    c.drawLine(x(10), y(90), x(10), y(78), line); c.drawLine(x(70), y(30), x(90), y(30), line);
+                    c.drawCircle(x(10), y(90), d(6), solid); c.drawCircle(x(90), y(30), d(6), solid);
                     break;
                 case CALIB:   // control network: triangle with marks, arrow to the local grid
                     c.drawLine(x(18), y(78), x(50), y(18), line); c.drawLine(x(50), y(18), x(82), y(78), line); c.drawLine(x(82), y(78), x(18), y(78), line);

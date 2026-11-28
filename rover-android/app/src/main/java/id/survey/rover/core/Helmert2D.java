@@ -24,6 +24,12 @@ public final class Helmert2D {
         return new double[]{bigN0 + a * dn - b * de, bigE0 + b * dn + a * de};
     }
 
+    /** Local {N, E} back to the GNSS grid {n, e}. */
+    public double[] inverse(double bigN, double bigE) {
+        double dN = bigN - bigN0, dE = bigE - bigE0, k = a * a + b * b;
+        return new double[]{n0 + (a * dN + b * dE) / k, e0 + (-b * dN + a * dE) / k};
+    }
+
     public static Helmert2D fit(double[] n, double[] e, double[] bigN, double[] bigE, boolean fixScale) {
         int k = n.length;
         if (k == 0) throw new IllegalArgumentException("Butuh minimal 1 titik ikat");

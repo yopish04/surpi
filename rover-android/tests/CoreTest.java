@@ -162,6 +162,58 @@ public class CoreTest {
             ok("1+025.500".equals(Road.sta(1025.5)) && "0+000.000".equals(Road.sta(0)) && "0+999.999".equals(Road.sta(999.999)), "jalan: format STA");
             ok(Math.abs(Road.designZ(10, -3.5, 2) - 9.93) < 1e-9, "jalan: kemiringan melintang 2%");
         }
+        // ---- COGO ----
+        {
+            double[] iv = Cogo.inverse(new double[]{0, 0, 10}, new double[]{100, 100, 20});
+            ok(Math.abs(iv[0] - 45) < 1e-9 && Math.abs(iv[1] - 141.42135623) < 1e-6 && Math.abs(iv[2] - 10) < 1e-9 && Math.abs(iv[4] - 7.0710678) < 1e-6, "cogo: inverse");
+            ok(Math.abs(Cogo.includedAngle(new double[]{0, 0}, new double[]{10, 0}, new double[]{0, 10}) - 90) < 1e-9
+                    && Math.abs(Cogo.includedAngle(new double[]{0, 0}, new double[]{0, 10}, new double[]{10, 0}) - 270) < 1e-9, "cogo: sudut searah jarum jam");
+            double[] cso = Cogo.stationOffset(new double[]{0, 0, 0}, new double[]{10, 0, 1}, new double[]{5, 3});
+            ok(Math.abs(cso[0] - 5) < 1e-9 && Math.abs(cso[1] - 3) < 1e-9 && Math.abs(cso[4] - 0.5) < 1e-9, "cogo: titik ke garis (STA, offset, kaki)");
+            double[] op = Cogo.offsetPoint(new double[]{0, 0, 0}, new double[]{10, 0, 1}, 15, -2);
+            ok(Math.abs(op[0] - 15) < 1e-9 && Math.abs(op[1] + 2) < 1e-9 && Math.abs(op[2] - 1.5) < 1e-9, "cogo: titik offset (di luar B, kiri)");
+            double[] ex = Cogo.extend(new double[]{0, 0, 0}, new double[]{10, 0, 10}, Math.sqrt(2) * 10, true);
+            double[] ex2 = Cogo.extend(new double[]{0, 0, 0}, new double[]{10, 0, 10}, 5, false);
+            ok(Math.abs(ex[0] - 20) < 1e-9 && Math.abs(ex[2] - 20) < 1e-9 && Math.abs(ex2[0] - 15) < 1e-9 && ex2[2] == 10, "cogo: perpanjangan garis");
+            List<double[]> dv = Cogo.divide(new double[]{0, 0, 0}, new double[]{10, 0, 4}, 4);
+            ok(dv.size() == 3 && Math.abs(dv.get(0)[0] - 2.5) < 1e-9 && Math.abs(dv.get(2)[2] - 3) < 1e-9, "cogo: bagi sama");
+            double[] it = Cogo.intersect(new double[]{0, 0}, new double[]{10, 10}, new double[]{0, 10}, new double[]{10, 0});
+            ok(Math.abs(it[0] - 5) < 1e-9 && Math.abs(it[1] - 5) < 1e-9 && Math.abs(it[3] - 90) < 1e-9, "cogo: perpotongan dua garis");
+            double[] fi = Cogo.forwardIntersection(new double[]{0, 0, 1}, new double[]{0, 100, 3}, 45, 45, true);
+            ok(Math.abs(fi[0] - 50) < 1e-9 && Math.abs(fi[1] - 50) < 1e-9 && Math.abs(fi[2] - 2) < 1e-9, "cogo: perpotongan ke muka (sudut)");
+            double[] di = Cogo.distanceIntersection(new double[]{0, 0}, new double[]{0, 100}, Math.sqrt(5000), Math.sqrt(5000), true);
+            ok(Math.abs(di[0] - 50) < 1e-9 && Math.abs(di[1] - 50) < 1e-9, "cogo: perpotongan jarak");
+            double[] ad = Cogo.angleDistance(new double[]{0, 0}, new double[]{10, 0}, 90, 10);
+            ok(Math.abs(ad[0]) < 1e-9 && Math.abs(ad[1] - 10) < 1e-9, "cogo: sudut + jarak dari garis acuan");
+            double[] bi = Cogo.bisector(new double[]{10, 0}, new double[]{0, 0}, new double[]{0, 10});
+            ok(Math.abs(bi[0] - 5) < 1e-9 && Math.abs(bi[1] - 5) < 1e-9 && Math.abs(bi[3] - 45) < 1e-9 && Math.abs(bi[4] - 45) < 1e-9, "cogo: garis bagi sudut");
+            List<double[]> rect = new ArrayList<>(Arrays.asList(new double[]{0, 0}, new double[]{0, 10}, new double[]{20, 10}, new double[]{20, 0}));
+            List<double[]> cut = Cogo.divideArea(rect, 50, true, 0);
+            ok(cut.size() == 3 && Math.abs(cut.get(0)[0] - 5) < 1e-6 && Math.abs(cut.get(1)[0] - 5) < 1e-6 && Math.abs(cut.get(2)[0] - 50) < 1e-6, "cogo: bagi luas sejajar sisi");
+            List<double[]> rev = new ArrayList<>(rect); Collections.reverse(rev);   // same sides, other direction: side 2 = (0,10)->(0,0)
+            List<double[]> cut2 = Cogo.divideArea(rev, 50, true, 2);
+            ok(Math.abs(cut2.get(0)[0] - 5) < 1e-6 && Math.abs(cut2.get(cut2.size() - 1)[0] - 50) < 1e-6, "cogo: bagi luas, urutan titik terbalik");
+            List<double[]> sq = new ArrayList<>(Arrays.asList(new double[]{0, 0}, new double[]{0, 10}, new double[]{10, 10}, new double[]{10, 0}));
+            List<double[]> cut3 = Cogo.divideArea(sq, 25, false, 0);
+            ok(cut3.size() == 3 && Math.abs(cut3.get(1)[0] - 5) < 1e-6 && Math.abs(cut3.get(1)[1] - 10) < 1e-6, "cogo: bagi luas berputar di titik");
+            List<double[]> grid = new ArrayList<>();
+            for (int gi = 0; gi <= 2; gi++) for (int gj = 0; gj <= 2; gj++) grid.add(new double[]{gi * 5, gj * 5, gi * 5 * 0.1});
+            double[] v0 = Cogo.volume(grid, 0, 0), v1 = Cogo.volume(grid, 0.5, 0);
+            ok(Math.abs(v0[0] - 50) < 1e-9 && Math.abs(v0[1]) < 1e-9 && Math.abs(v0[2] - 100) < 1e-9, "cogo: volume TIN (galian saja)");
+            ok(Math.abs(v1[0] - 12.5) < 1e-9 && Math.abs(v1[1] - 12.5) < 1e-9, "cogo: volume galian & timbunan");
+            double[] vin = Cogo.vincenty(-(37 + 57 / 60.0 + 3.72030 / 3600), 144 + 25 / 60.0 + 29.52440 / 3600, -(37 + 39 / 60.0 + 10.15610 / 3600), 143 + 55 / 60.0 + 35.38390 / 3600);
+            ok(Math.abs(vin[0] - 54972.271) < 0.002 && Math.abs(vin[1] - (306 + 52 / 60.0 + 5.37 / 3600)) < 1e-5 && Math.abs(vin[2] - (307 + 10 / 60.0 + 25.07 / 3600)) < 1e-5, "cogo: Vincenty (contoh Flinders Peak)");
+            double[] xyz = Cogo.toXyz(-6.2, 106.8, 40), xback = Cogo.fromXyz(xyz[0], xyz[1], xyz[2]);
+            ok(Math.abs(xback[0] + 6.2) < 1e-10 && Math.abs(xback[1] - 106.8) < 1e-10 && Math.abs(xback[2] - 40) < 1e-4, "cogo: BLH <-> XYZ");
+            double[] cv = Cogo.curve(90, 100, 0);
+            ok(Math.abs(cv[3] - 100) < 1e-9 && Math.abs(cv[4] - 41.42135624) < 1e-6 && Math.abs(cv[5] - 157.0796327) < 1e-6, "cogo: tikungan lingkaran penuh");
+            double[] sc = Cogo.curve(40, 200, 50);
+            ok(Math.abs(sc[0] - 7.16197) < 1e-4 && Math.abs(sc[1] - 0.52054) < 1e-4 && Math.abs(sc[2] - 24.98698) < 1e-4 && Math.abs(sc[6] - (sc[5] + 100)) < 1e-9, "cogo: spiral-lingkaran-spiral");
+            ok(Math.abs(Cogo.eval("2+3*4^2/(1+1)") - 26) < 1e-12 && Math.abs(Cogo.eval("sin(30)*2") - 1) < 1e-12 && Math.abs(Cogo.eval("-sqrt(16)+2e1") - 16) < 1e-12, "cogo: kalkulator");
+            ok(Math.abs(Cogo.parseAngle("123 30 36") - 123.51) < 1e-12 && Math.abs(Cogo.parseAngle("45°30'0\"") - 45.5) < 1e-12, "cogo: baca sudut DMS");
+            double k = Cogo.gridScale(Geo.Proj.utm(48, true), -6.2, 105.0 + 1.0);   // 1° east of the UTM 48 central meridian (105°)
+            ok(Math.abs(k - 0.9996 * (1 + Math.pow(Math.toRadians(1) * Math.cos(Math.toRadians(6.2)), 2) / 2)) < 2e-6, "cogo: faktor skala grid (" + k + ")");
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }
