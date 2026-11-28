@@ -870,6 +870,17 @@ impl App {
                     Err(e) => self.toast(format!("Gagal menyimpan: {e}")),
                 }
             }
+            for (label, ext) in [("Simpan DXF", "dxf"), ("Simpan KML", "kml")] {
+                if ui.button(label).on_hover_text("Titik (layer = kode), garis dan poligon dari rover").clicked() {
+                    let path = model::exports_dir().join(format!("{}_titik_{}.{}", job_name, model::now_string().replace([':', ' '], "-"), ext));
+                    let text = if ext == "dxf" { server::export_dxf(&rows) } else { server::export_kml(&rows, &job_name) };
+                    let res = std::fs::create_dir_all(model::exports_dir()).and_then(|_| std::fs::write(&path, text));
+                    match res {
+                        Ok(_) => self.toast(format!("Tersimpan: {}", path.display())),
+                        Err(e) => self.toast(format!("Gagal menyimpan: {e}")),
+                    }
+                }
+            }
             if ui.button("Masukkan ke proyek lokal").on_hover_text("Untuk diolah dengan menu Tools / ekspor lain").clicked() {
                 let (mut added, mut skipped) = (0, 0);
                 for p in &rows {

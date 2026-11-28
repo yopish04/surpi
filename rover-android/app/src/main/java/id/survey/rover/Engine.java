@@ -23,6 +23,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 
 import id.survey.rover.core.Averager;
+import id.survey.rover.core.Dxf;
 import id.survey.rover.core.Geo;
 import id.survey.rover.core.Geoid;
 import id.survey.rover.core.Helmert2D;
@@ -70,6 +71,9 @@ public final class Engine {
         public int featureSeq = 1;
         public int autoMode = 1;             // auto record: 1 every X metres, 2 every X seconds
         public double autoValue = 2.0;
+        public boolean showBasemap = true;
+        public String hiddenLayers = "";     // base map layers switched off, separated by \n
+        public double roadStart = 0, roadInterval = 25, roadOffset = 0, roadFall = 0;
     }
 
     public static final int H_ELLIPSOID = 0, H_RECEIVER = 1, H_GEOID = 2;
@@ -164,6 +168,10 @@ public final class Engine {
         s.featureSeq = prefs.getInt("featureSeq", 1);
         s.autoMode = prefs.getInt("autoMode", 1);
         s.autoValue = pf("autoValue", 2f);
+        s.showBasemap = prefs.getBoolean("showBasemap", true);
+        s.hiddenLayers = prefs.getString("hiddenLayers", "");
+        s.roadStart = pf("roadStart", 0f); s.roadInterval = pf("roadInterval", 25f);
+        s.roadOffset = pf("roadOffset", 0f); s.roadFall = pf("roadFall", 0f);
     }
 
     public synchronized void save() {
@@ -180,6 +188,9 @@ public final class Engine {
                 .putBoolean("requireGst", s.lim.requireGst).putInt("epochs", s.lim.epochs)
                 .putInt("geomType", s.geomType).putString("feature", s.feature).putInt("featureSeq", s.featureSeq)
                 .putInt("autoMode", s.autoMode).putFloat("autoValue", (float) s.autoValue)
+                .putBoolean("showBasemap", s.showBasemap).putString("hiddenLayers", s.hiddenLayers)
+                .putFloat("roadStart", (float) s.roadStart).putFloat("roadInterval", (float) s.roadInterval)
+                .putFloat("roadOffset", (float) s.roadOffset).putFloat("roadFall", (float) s.roadFall)
                 .apply();
     }
 
@@ -591,6 +602,133 @@ public final class Engine {
         return null;
     }
 
+    // ---------- base map (DXF) ----------
+    private Dxf.Drawing basemap;
+    private String basemapKey = "";
+
+    private File basemapFile() { return file("basemap_" + (s.jobId.isEmpty() ? "nojob" : s.jobId) + ".dxf"); }
+    private File basemapMeta() { return file("basemap_" + (s.jobId.isEmpty() ? "nojob" : s.jobId) + ".name"); }
+
+    public String basemapName() {
+        try { return basemapFile().exists() ? new String(Files.readAllBytes(basemapMeta().toPath()), StandardCharsets.UTF_8) : ""; }
+        catch (IOException e) { return basemapFile().exists() ? "peta latar" : ""; }
+    }
+
+    /** Parsed base map of the current job, or null. Parsing a large file takes a moment: call off the UI thread first. */
+    public synchronized Dxf.Drawing basemap() {
+        File f = basemapFile();
+        String key = f.getPath() + ":" + f.lastModified() + ":" + f.length();
+        if (!f.exists()) { basemap = null; basemapKey = ""; return null; }
+        if (!key.equals(basemapKey)) {
+            basemapKey = key;
+            try { basemap = Dxf.read(Files.readAllBytes(f.toPath())); } catch (Exception e) { basemap = null; }
+        }
+        return basemap;
+    }
+
+    /** Parsed base map only if it is already loaded (for drawing on the UI thread). */
+    public synchronized Dxf.Drawing basemapIfLoaded() {
+        File f = basemapFile();
+        return f.exists() && basemapKey.equals(f.getPath() + ":" + f.lastModified() + ":" + f.length()) ? basemap : null;
+    }
+
+    public String importBasemap(String name, byte[] data) throws IOException {
+        Dxf.Drawing d;
+        try { d = Dxf.read(data); } catch (IllegalArgumentException e) { throw new IOException(e.getMessage()); }
+        if (d.isEmpty()) throw new IOException("Tidak ada garis atau titik yang bisa dibaca di " + name);
+        try (FileOutputStream o = new FileOutputStream(basemapFile())) { o.write(data); }
+        try (FileOutputStream o = new FileOutputStream(basemapMeta())) { o.write(name.getBytes(StandardCharsets.UTF_8)); }
+        synchronized (this) { basemap = d; File f = basemapFile(); basemapKey = f.getPath() + ":" + f.lastModified() + ":" + f.length(); }
+        return d.describe();
+    }
+
+    public String downloadBasemap(String fileId, String name) throws IOException {
+        JSONObject o = api().callObject("get_file", ServerApi.p("p_id", fileId));
+        byte[] data = java.util.Base64.getDecoder().decode(o.optString("content_b64").replaceAll("\\s", ""));
+        return importBasemap(name, data);
+    }
+
+    public synchronized void removeBasemap() {
+        basemapFile().delete(); basemapMeta().delete();
+        basemap = null; basemapKey = "";
+    }
+
+    public synchronized boolean layerHidden(String layer) { return ("\n" + s.hiddenLayers + "\n").contains("\n" + layer + "\n"); }
+
+    public synchronized void setLayerHidden(String layer, boolean hidden) {
+        List<String> l = new ArrayList<>();
+        for (String x : s.hiddenLayers.split("\n")) if (!x.isEmpty() && !x.equals(layer)) l.add(x);
+        if (hidden) l.add(layer);
+        s.hiddenLayers = android.text.TextUtils.join("\n", l);
+        save();
+    }
+
+    // ---------- export ----------
+    /** Measured points, lines and polygons as DXF R12 (layer = code). */
+    public String exportDxf() {
+        JSONArray a = localPoints();
+        Dxf.Writer w = new Dxf.Writer(0.3);
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i);
+            String code = p.optString("code");
+            w.point(code.isEmpty() ? (p.optString("kind").equals("stakeout") ? "STAKEOUT" : "TITIK") : code, p.optString("name"),
+                    p.optDouble("n"), p.optDouble("e"), p.optDouble("z"));
+        }
+        java.util.Map<String, List<double[]>> fv = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> fl = new java.util.HashMap<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i);
+            String g = p.optString("geom", "point");
+            if (!g.equals("line") && !g.equals("polygon")) continue;
+            String key = g + "|" + p.optString("feature");
+            if (!fv.containsKey(key)) { fv.put(key, new ArrayList<>()); fl.put(key, (g.equals("polygon") ? "POLIGON_" : "GARIS_") + p.optString("feature")); }
+            fv.get(key).add(new double[]{p.optDouble("n"), p.optDouble("e"), p.optDouble("z")});
+        }
+        for (String k : fv.keySet()) w.polyline(fl.get(k), fv.get(k), k.startsWith("polygon"));
+        return w.finish();
+    }
+
+    /** Measured points, lines and polygons as KML (WGS84) for Google Earth / Maps. */
+    public String exportKml() {
+        JSONArray a = localPoints();
+        StringBuilder sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>\n");
+        sb.append("<name>").append(Dxf.xml(s.jobName.isEmpty() ? "Titik ukur" : s.jobName)).append("</name>\n");
+        sb.append("<Style id=\"g\"><LineStyle><color>ffee6e43</color><width>3</width></LineStyle><PolyStyle><color>40ee6e43</color></PolyStyle></Style>\n");
+        sb.append("<Folder><name>Titik</name>\n");
+        java.util.Map<String, StringBuilder> coords = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i);
+            if (Double.isNaN(p.optDouble("lat")) || Double.isNaN(p.optDouble("lon"))) continue;
+            String c = String.format(Locale.US, "%.9f,%.9f,%.3f", p.optDouble("lon"), p.optDouble("lat"), p.optDouble("h", 0));
+            sb.append("<Placemark><name>").append(Dxf.xml(p.optString("name"))).append("</name><description>")
+              .append(Dxf.xml(String.format(Locale.US, "%s · N %.3f E %.3f Z %.3f · %s", p.optString("code"), p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), Nmea.qualityLabel(p.optInt("solution")))))
+              .append("</description><Point><coordinates>").append(c).append("</coordinates></Point></Placemark>\n");
+            String g = p.optString("geom", "point");
+            if (g.equals("line") || g.equals("polygon")) {
+                String key = g + "|" + p.optString("feature");
+                if (!coords.containsKey(key)) coords.put(key, new StringBuilder());
+                coords.get(key).append(c).append(' ');
+            }
+        }
+        sb.append("</Folder>\n<Folder><name>Garis dan poligon</name>\n");
+        for (java.util.Map.Entry<String, StringBuilder> en : coords.entrySet()) {
+            boolean poly = en.getKey().startsWith("polygon");
+            String name = en.getKey().substring(en.getKey().indexOf('|') + 1);
+            String cs = en.getValue().toString().trim();
+            sb.append("<Placemark><name>").append(Dxf.xml(name)).append("</name><styleUrl>#g</styleUrl>");
+            if (poly) {
+                String first = cs.split(" ")[0];
+                sb.append("<Polygon><outerBoundaryIs><LinearRing><coordinates>").append(cs).append(' ').append(first)
+                  .append("</coordinates></LinearRing></outerBoundaryIs></Polygon>");
+            } else {
+                sb.append("<LineString><coordinates>").append(cs).append("</coordinates></LineString>");
+            }
+            sb.append("</Placemark>\n");
+        }
+        sb.append("</Folder></Document></kml>\n");
+        return sb.toString();
+    }
+
     /** A line or polygon measured on this phone, vertices in recording order. */
     public static final class Feature {
         public String name, geom;
@@ -634,6 +772,11 @@ public final class Engine {
             recordMeta.put("name", name).put("code", code).put("kind", kind)
                     .put("geom", geom == null || geom.isEmpty() ? "point" : geom).put("feature", feature == null ? "" : feature);
             if (target != null) recordMeta.put("target_name", target);
+            if (recordTarget != null) {
+                recordMeta.put("t_n", recordTarget[0]).put("t_e", recordTarget[1]);
+                if (recordTarget.length > 2 && !Double.isNaN(recordTarget[2])) recordMeta.put("t_z", recordTarget[2]);
+                recordTarget = null;
+            }
         } catch (JSONException ignored) {}
         recordCallback = cb;
         recordState = "Menunggu epoch 1/" + l.epochs;
@@ -645,6 +788,10 @@ public final class Engine {
     private double autoLastN = Double.NaN, autoLastE = Double.NaN;
     private long autoLastMs = 0;
     private int recordEpochs = 1;
+    private double[] recordTarget;
+
+    /** Target {n, e[, z]} that is not a design point (road stakeout); set right before startRecord. */
+    public synchronized void setRecordTarget(double[] t) { recordTarget = t; }
 
     /** Record a point (1 epoch, recording limits apply) every s.autoValue metres or seconds. */
     public synchronized void startAuto(String code, String geom, String feature, RecordDone cb) {
@@ -745,7 +892,9 @@ public final class Engine {
             String target = recordMeta.optString("target_name", "");
             if (!target.isEmpty()) {
                 p.put("target_name", target);
-                JSONObject t = findDesign(target);
+                JSONObject t = recordMeta.has("t_n")
+                        ? new JSONObject().put("n", recordMeta.optDouble("t_n")).put("e", recordMeta.optDouble("t_e")).put("z", recordMeta.has("t_z") ? recordMeta.opt("t_z") : JSONObject.NULL)
+                        : findDesign(target);
                 if (t != null) {
                     p.put("dn", ne[0] - t.optDouble("n"));
                     p.put("de", ne[1] - t.optDouble("e"));

@@ -66,6 +66,23 @@ final class Demo {
                 mp.put(demoPt("CP" + (i + 1), "titik ikat", g0[0] + o[0] + sn + noise[i][0], g0[1] + o[1] + se + noise[i][1], 12.150 + 0.01 * cp[i] - 0.21 + 0.004 * i, "point", ""));
             }
             eng.demoSeed(mp);
+            if (eng.basemapName().isEmpty()) {
+                // a small site plan as the base map: road edges, kerb, buildings, a culvert
+                id.survey.rover.core.Dxf.Writer w = new id.survey.rover.core.Dxf.Writer(0.8);
+                double bn = g0[0], be = g0[1];
+                w.polyline("TEPI_JALAN", java.util.Arrays.asList(new double[]{bn + 2.5, be - 20}, new double[]{bn + 2.5, be + 70}), false);
+                w.polyline("TEPI_JALAN", java.util.Arrays.asList(new double[]{bn + 9.5, be - 20}, new double[]{bn + 9.5, be + 70}), false);
+                w.polyline("SALURAN", java.util.Arrays.asList(new double[]{bn + 1.2, be - 20}, new double[]{bn + 1.2, be + 70}), false);
+                w.polyline("SALURAN", java.util.Arrays.asList(new double[]{bn + 10.8, be - 20}, new double[]{bn + 10.8, be + 70}), false);
+                w.polyline("BANGUNAN", java.util.Arrays.asList(new double[]{bn - 6, be - 14}, new double[]{bn - 6, be - 4}, new double[]{bn - 14, be - 4}, new double[]{bn - 14, be - 14}), true);
+                w.polyline("BANGUNAN", java.util.Arrays.asList(new double[]{bn - 5, be + 8}, new double[]{bn - 5, be + 22}, new double[]{bn - 13, be + 22}, new double[]{bn - 13, be + 8}), true);
+                w.polyline("BANGUNAN", java.util.Arrays.asList(new double[]{bn + 15, be + 2}, new double[]{bn + 15, be + 16}, new double[]{bn + 24, be + 16}, new double[]{bn + 24, be + 2}), true);
+                w.polyline("BATAS_BIDANG", java.util.Arrays.asList(new double[]{bn - 3, be - 18}, new double[]{bn - 3, be + 26}, new double[]{bn - 18, be + 26}, new double[]{bn - 18, be - 18}), true);
+                w.point("TEKS", "Rumah warga", bn - 10, be - 13, 0);
+                w.point("TEKS", "Gudang", bn + 19, be + 3, 0);
+                w.point("TEKS", "Jl. Lingkungan", bn + 6.5, be + 50, 0);
+                eng.importBasemap("situasi-demo.dxf", w.finish().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
             JSONObject cal = eng.phoneCal();
             if (cal.optJSONArray("pairs") == null) {
                 JSONArray pairs = new JSONArray();

@@ -714,6 +714,140 @@ pub fn features(points: &[Value]) -> Vec<(String, String, String, Vec<(f64, f64)
     out
 }
 
+fn dxf_layer(s: &str) -> String {
+    let l: String = s.trim().chars().map(|c| if "<>/\\\":;?*|=,` ".contains(c) { '_' } else { c }).take(60).collect();
+    if l.is_empty() { "TITIK".into() } else { l }
+}
+
+/// Measured points (layer = code), lines and polygons as DXF R12 (same layout as the rover app's export).
+pub fn export_dxf(points: &[Value]) -> String {
+    let mut ent = String::new();
+    let mut layers: Vec<String> = Vec::new();
+    let g = |b: &mut String, code: i32, v: &str| {
+        b.push_str(&format!("{code}\r\n{v}\r\n"));
+    };
+    let f = |v: f64| format!("{:.4}", if v.is_finite() { v } else { 0.0 });
+    let num = |p: &Value, k: &str| p[k].as_f64().unwrap_or(f64::NAN);
+    for p in points {
+        let code = p["code"].as_str().unwrap_or("");
+        let layer = dxf_layer(if code.is_empty() { if p["kind"].as_str() == Some("stakeout") { "STAKEOUT" } else { "TITIK" } } else { code });
+        if !layers.contains(&layer) {
+            layers.push(layer.clone());
+        }
+        let (n, e, z) = (num(p, "n"), num(p, "e"), num(p, "z"));
+        if !n.is_finite() || !e.is_finite() {
+            continue;
+        }
+        g(&mut ent, 0, "POINT");
+        g(&mut ent, 8, &layer);
+        g(&mut ent, 10, &f(e));
+        g(&mut ent, 20, &f(n));
+        g(&mut ent, 30, &f(z));
+        g(&mut ent, 0, "TEXT");
+        g(&mut ent, 8, &layer);
+        g(&mut ent, 10, &f(e + 0.12));
+        g(&mut ent, 20, &f(n + 0.06));
+        g(&mut ent, 30, &f(z));
+        g(&mut ent, 40, "0.3");
+        g(&mut ent, 1, p["name"].as_str().unwrap_or(""));
+    }
+    for (rover, name, geom, _) in features(points) {
+        let layer = dxf_layer(&format!("{}_{}", if geom == "polygon" { "POLIGON" } else { "GARIS" }, name));
+        if !layers.contains(&layer) {
+            layers.push(layer.clone());
+        }
+        let verts: Vec<&Value> = points
+            .iter()
+            .filter(|p| p["geom"].as_str() == Some(geom.as_str()) && p["feature"].as_str().unwrap_or("") == name && p["rover"].as_str().unwrap_or("") == rover)
+            .collect();
+        if verts.len() < 2 {
+            continue;
+        }
+        g(&mut ent, 0, "POLYLINE");
+        g(&mut ent, 8, &layer);
+        g(&mut ent, 66, "1");
+        g(&mut ent, 10, "0");
+        g(&mut ent, 20, "0");
+        g(&mut ent, 30, "0");
+        g(&mut ent, 70, &((if geom == "polygon" { 1 } else { 0 }) | 8).to_string());
+        for v in verts {
+            g(&mut ent, 0, "VERTEX");
+            g(&mut ent, 8, &layer);
+            g(&mut ent, 10, &f(num(v, "e")));
+            g(&mut ent, 20, &f(num(v, "n")));
+            g(&mut ent, 30, &f(num(v, "z")));
+            g(&mut ent, 70, "32");
+        }
+        g(&mut ent, 0, "SEQEND");
+        g(&mut ent, 8, &layer);
+    }
+    let mut out = String::new();
+    for (c, v) in [(0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1009"), (0, "ENDSEC"), (0, "SECTION"), (2, "TABLES"), (0, "TABLE"), (2, "LAYER")] {
+        g(&mut out, c, v);
+    }
+    g(&mut out, 70, &(layers.len() + 1).to_string());
+    for (i, l) in layers.iter().enumerate() {
+        g(&mut out, 0, "LAYER");
+        g(&mut out, 2, l);
+        g(&mut out, 70, "0");
+        g(&mut out, 62, &(i % 6 + 1).to_string());
+        g(&mut out, 6, "CONTINUOUS");
+    }
+    for (c, v) in [(0, "ENDTAB"), (0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES")] {
+        g(&mut out, c, v);
+    }
+    out.push_str(&ent);
+    g(&mut out, 0, "ENDSEC");
+    g(&mut out, 0, "EOF");
+    out
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Measured points, lines and polygons as KML (WGS84) for Google Earth.
+pub fn export_kml(points: &[Value], title: &str) -> String {
+    let num = |p: &Value, k: &str| p[k].as_f64().unwrap_or(f64::NAN);
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>\n");
+    out.push_str(&format!("<name>{}</name>\n", xml(title)));
+    out.push_str("<Style id=\"g\"><LineStyle><color>ffee6e43</color><width>3</width></LineStyle><PolyStyle><color>40ee6e43</color></PolyStyle></Style>\n<Folder><name>Titik</name>\n");
+    let mut feats: Vec<(String, String, String, Vec<String>)> = Vec::new();
+    for p in points {
+        let (lat, lon) = (num(p, "lat"), num(p, "lon"));
+        if !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        let c = format!("{:.9},{:.9},{:.3}", lon, lat, if num(p, "h").is_finite() { num(p, "h") } else { 0.0 });
+        out.push_str(&format!(
+            "<Placemark><name>{}</name><description>{}</description><Point><coordinates>{}</coordinates></Point></Placemark>\n",
+            xml(p["name"].as_str().unwrap_or("")),
+            xml(&format!("{} · {} · N {:.3} E {:.3} Z {:.3}", p["rover"].as_str().unwrap_or(""), p["code"].as_str().unwrap_or(""), num(p, "n"), num(p, "e"), num(p, "z"))),
+            c
+        ));
+        let geom = p["geom"].as_str().unwrap_or("point");
+        if geom == "line" || geom == "polygon" {
+            let (rover, name) = (p["rover"].as_str().unwrap_or("").to_string(), p["feature"].as_str().unwrap_or("").to_string());
+            match feats.iter_mut().find(|f| f.0 == rover && f.1 == name && f.2 == geom) {
+                Some(f) => f.3.push(c),
+                None => feats.push((rover, name, geom.to_string(), vec![c])),
+            }
+        }
+    }
+    out.push_str("</Folder>\n<Folder><name>Garis dan poligon</name>\n");
+    for (rover, name, geom, cs) in feats {
+        out.push_str(&format!("<Placemark><name>{} ({})</name><styleUrl>#g</styleUrl>", xml(&name), xml(&rover)));
+        if geom == "polygon" {
+            out.push_str(&format!("<Polygon><outerBoundaryIs><LinearRing><coordinates>{} {}</coordinates></LinearRing></outerBoundaryIs></Polygon>", cs.join(" "), cs[0]));
+        } else {
+            out.push_str(&format!("<LineString><coordinates>{}</coordinates></LineString>", cs.join(" ")));
+        }
+        out.push_str("</Placemark>\n");
+    }
+    out.push_str("</Folder></Document></kml>\n");
+    out
+}
+
 /// GGA quality code (as stored by the rovers) to a label.
 pub fn solution_label(q: i64) -> &'static str {
     match q {
@@ -757,6 +891,18 @@ mod tests {
         assert!((a - 160.5).abs() < 1e-9 && (b - 250.25).abs() < 1e-9);
         let sq = [(0.0, 0.0), (0.0, 10.0), (20.0, 10.0), (20.0, 0.0)];
         assert!((poly_area(&sq) - 200.0).abs() < 1e-9 && (poly_length(&sq, true) - 60.0).abs() < 1e-9);
+    }
+    #[test]
+    fn export_dxf_kml() {
+        let pts = vec![
+            json!({"name":"P1","code":"patok","n":9300000.0,"e":700000.0,"z":12.0,"lat":-6.2,"lon":106.8,"h":40.0,"rover":"R1","geom":"polygon","feature":"PL1"}),
+            json!({"name":"P2","code":"","n":9300010.0,"e":700000.0,"z":12.5,"lat":-6.1999,"lon":106.8,"h":40.0,"rover":"R1","geom":"polygon","feature":"PL1"}),
+            json!({"name":"P3","code":"","n":9300010.0,"e":700010.0,"z":13.0,"lat":-6.1999,"lon":106.8001,"h":40.0,"rover":"R1","geom":"polygon","feature":"PL1"}),
+        ];
+        let d = export_dxf(&pts);
+        assert!(d.contains("POLYGON") == false && d.matches("\r\nVERTEX\r\n").count() == 3 && d.contains("POLIGON_PL1") && d.ends_with("EOF\r\n"));
+        let k = export_kml(&pts, "uji <1>");
+        assert!(k.contains("<Polygon>") && k.contains("uji &lt;1&gt;") && k.matches("<Placemark>").count() == 4);
     }
     #[test]
     fn base64_round_trip() {

@@ -115,6 +115,53 @@ public class CoreTest {
             ok(Math.abs(Helmert2D.area(sq) - 200) < 1e-9 && Math.abs(Helmert2D.length(sq, true) - 60) < 1e-9
                     && Math.abs(Helmert2D.length(sq, false) - 40) < 1e-9, "luas & panjang poligon");
         }
+        // ---- DXF read / write ----
+        {
+            String dxf = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nPOHON\n10\n0\n20\n0\n0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n1\n0\nENDBLK\n0\nENDSEC\n"
+                    + "0\nSECTION\n2\nENTITIES\n"
+                    + "0\nLINE\n8\nJALAN\n10\n700000\n20\n9300000\n11\n700100\n21\n9300000\n"
+                    + "0\nLWPOLYLINE\n8\nBANGUNAN\n90\n4\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n5\n10\n0\n20\n5\n"
+                    + "0\nLWPOLYLINE\n8\nLENGKUNG\n90\n2\n70\n0\n10\n0\n20\n0\n42\n1\n10\n10\n20\n0\n"
+                    + "0\nTEXT\n8\nTEKS\n10\n5\n20\n2\n40\n1.5\n1\nGedung A\n"
+                    + "0\nINSERT\n8\nPOHON\n2\nPOHON\n10\n100\n20\n200\n41\n2\n42\n2\n"
+                    + "0\nPOLYLINE\n8\nPAGAR\n66\n1\n70\n0\n0\nVERTEX\n8\nPAGAR\n10\n1\n20\n2\n0\nVERTEX\n8\nPAGAR\n10\n3\n20\n4\n0\nSEQEND\n"
+                    + "0\nHATCH\n8\nX\n0\nENDSEC\n0\nEOF\n";
+            Dxf.Drawing d = Dxf.read(dxf.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ok(d.shapes.size() == 6 && d.skipped == 1, "DXF: 6 objek terbaca, hatch dilewati (" + d.shapes.size() + ", " + d.skipped + ")");
+            Dxf.Shape line = d.shapes.get(0);
+            ok(line.ne[0] == 9300000 && line.ne[1] == 700000 && line.ne[3] == 700100, "DXF: X = Timur, Y = Utara");
+            ok(d.shapes.get(1).closed && d.shapes.get(1).vertices() == 4, "DXF: LWPOLYLINE tertutup");
+            Dxf.Shape arcS = d.shapes.get(2);
+            // bulge 1 from (0,0) to (10,0) = half circle, counter-clockwise: passes below the chord (y = -5 at the middle)
+            double minY = 0; for (int k = 0; k < arcS.ne.length; k += 2) minY = Math.min(minY, arcS.ne[k]);
+            ok(Math.abs(minY + 5) < 0.05, "DXF: busur dari bulge (" + minY + ")");
+            ok("Gedung A".equals(d.shapes.get(3).text), "DXF: teks");
+            Dxf.Shape tree = d.shapes.get(4);
+            ok(Math.abs(tree.maxE - 102) < 1e-6 && Math.abs(tree.minN - 198) < 1e-6 && "POHON".equals(tree.layer), "DXF: blok INSERT diskala & dipindah");
+            ok(d.shapes.get(5).vertices() == 2 && "PAGAR".equals(d.shapes.get(5).layer), "DXF: POLYLINE/VERTEX");
+            Dxf.Writer w = new Dxf.Writer(0.5);
+            w.point("patok", "P1", 9300000, 700000, 12.5);
+            List<double[]> pl = new java.util.ArrayList<>();
+            pl.add(new double[]{9300000, 700000, 12}); pl.add(new double[]{9300010, 700000, 12.5}); pl.add(new double[]{9300010, 700010, 13});
+            w.polyline("bangunan", pl, true);
+            Dxf.Drawing dback = Dxf.read(w.finish().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ok(dback.shapes.size() == 3 && dback.shapes.get(2).closed && dback.shapes.get(2).vertices() == 3 && "P1".equals(dback.shapes.get(1).text),
+                    "DXF: tulis lalu baca ulang");
+        }
+        // ---- road stakeout ----
+        {
+            double[][] cl = {{0, 0, 10}, {100, 0, 11}, {100, 50, 12}};
+            ok(Math.abs(Road.length(cl) - 150) < 1e-9, "jalan: panjang as");
+            double[] ra = Road.at(cl, 25, 3.5);   // heading north, right = east
+            ok(Math.abs(ra[0] - 25) < 1e-9 && Math.abs(ra[1] - 3.5) < 1e-9 && Math.abs(ra[2] - 10.25) < 1e-9 && Math.abs(ra[3]) < 1e-9, "jalan: STA 0+025 kanan 3.5");
+            double[] b = Road.at(cl, 120, -2);   // heading east, left = north
+            ok(Math.abs(b[0] - 102) < 1e-9 && Math.abs(b[1] - 20) < 1e-9 && Math.abs(b[3] - 90) < 1e-9, "jalan: segmen kedua, kiri");
+            ok(Road.at(cl, 151, 0) == null && Road.at(cl, 150, 0) != null, "jalan: di luar as = null");
+            double[] rso = Geo.stationOffset(cl, ra[0], ra[1]);
+            ok(Math.abs(rso[0] - 25) < 1e-9 && Math.abs(rso[1] - 3.5) < 1e-9, "jalan: cocok dengan stationOffset");
+            ok("1+025.500".equals(Road.sta(1025.5)) && "0+000.000".equals(Road.sta(0)) && "0+999.999".equals(Road.sta(999.999)), "jalan: format STA");
+            ok(Math.abs(Road.designZ(10, -3.5, 2) - 9.93) < 1e-9, "jalan: kemiringan melintang 2%");
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

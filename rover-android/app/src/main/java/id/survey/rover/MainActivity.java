@@ -47,6 +47,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import id.survey.rover.core.Geo;
+import id.survey.rover.core.Dxf;
 import id.survey.rover.core.Geoid;
 import id.survey.rover.core.Helmert2D;
 import id.survey.rover.core.Nmea;
@@ -60,13 +61,13 @@ import id.survey.rover.core.NtripClient;
 public class MainActivity extends Activity {
 
     enum S {
-        MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT,
+        MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP,
         CONNECT, NTRIP, GPS, CMD, ANTENNA,
-        SURVEY, STAKE, STAKE_LINE, LIMITS, HEIGHT, CALIB,
+        SURVEY, STAKE, STAKE_LINE, STAKE_ROAD, LIMITS, HEIGHT, CALIB,
         T_INVERSE, T_CONVERT, T_GEOID
     }
 
-    private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4;
+    private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4, REQ_OPEN_DXF = 5;
     private static final int TITLE = 0xFF333333, TITLE_TEXT = 0xFFE5E9EC, PAGE = 0xFFF2F3F5, INK = 0xFF323232,
             BLUE = 0xFF436EEE, GREEN = 0xFF1E8E3E, RED = 0xFFD03030, ORANGE = 0xFFE08A00, MUTED = 0xFF70747A, LINE = 0xFFC9CACB;
 
@@ -197,6 +198,8 @@ public class MainActivity extends Activity {
             case STAKE_LINE: return "Stakeout Garis";
             case LIMITS: return "Syarat Rekam";
             case HEIGHT: return "Tinggi & Geoid";
+            case BASEMAP: return "Peta Latar (DXF)";
+            case STAKE_ROAD: return "Stakeout Jalan";
             case CALIB: return "Kalibrasi Lokal";
             case T_INVERSE: return "Inverse";
             case T_CONVERT: return "Konversi Koordinat";
@@ -220,6 +223,7 @@ public class MainActivity extends Activity {
             case SURVEY: survey(); break;
             case STAKE: stake(false); break;
             case STAKE_LINE: stake(true); break;
+            case STAKE_ROAD: stakeRoad(); break;
             default: form(s); break;
         }
     }
@@ -237,7 +241,8 @@ public class MainActivity extends Activity {
                 l.add(new Item("Pekerjaan", Icons.G.FOLDER, Icons.ORANGE, () -> open(S.JOB)));
                 l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
                 l.add(new Item("Titik Ukur", Icons.G.POINTS, Icons.BLUE, () -> open(S.POINTS)));
-                l.add(new Item("Ekspor CSV", Icons.G.EXPORT, Icons.BLUE, this::exportCsv));
+                l.add(new Item("Peta Latar (DXF)", Icons.G.LAYERS, Icons.BLUE, () -> open(S.BASEMAP)));
+                l.add(new Item("Ekspor Data", Icons.G.EXPORT, Icons.BLUE, this::exportMenu));
                 l.add(new Item("File dari Drafter", Icons.G.FILE, Icons.BLUE, () -> open(S.FILES)));
                 l.add(new Item("Sinkron Sekarang", Icons.G.SYNC, Icons.BLUE, this::syncNow));
                 l.add(new Item("Akun Rover", Icons.G.KEY, Icons.BLUE, () -> open(S.ACCOUNT)));
@@ -254,6 +259,7 @@ public class MainActivity extends Activity {
                 l.add(new Item("Ukur Titik", Icons.G.PIN, Icons.BLUE, () -> open(S.SURVEY)));
                 l.add(new Item("Stakeout Titik", Icons.G.STAKE, Icons.BLUE, () -> open(S.STAKE)));
                 l.add(new Item("Stakeout Garis", Icons.G.LINE, Icons.BLUE, () -> open(S.STAKE_LINE)));
+                l.add(new Item("Stakeout Jalan", Icons.G.ROAD, Icons.BLUE, () -> open(S.STAKE_ROAD)));
                 l.add(new Item("Syarat Rekam", Icons.G.CHECKLIST, Icons.BLUE, () -> open(S.LIMITS)));
                 l.add(new Item("Tinggi & Geoid", Icons.G.GEOID, Icons.BLUE, () -> open(S.HEIGHT)));
                 l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
@@ -461,6 +467,7 @@ public class MainActivity extends Activity {
             case LIMITS: pageLimits(); break;
             case HEIGHT: pageHeight(); break;
             case CALIB: pageCalib(); break;
+            case BASEMAP: pageBasemap(); break;
             case T_INVERSE: pageInverse(); break;
             case T_CONVERT: pageConvert(); break;
             case T_GEOID: pageGeoidTool(); break;
@@ -499,7 +506,7 @@ public class MainActivity extends Activity {
         TextView pend = liveText(14, INK, false);
         live.add(() -> pend.setText(eng.pendingCount() + " titik menunggu upload · " + eng.syncState()));
         button("Sinkron sekarang", BLUE, v -> syncNow());
-        button("Simpan CSV ke HP", BLUE, v -> exportCsv());
+        button("Ekspor CSV / DXF / KML", BLUE, v -> exportMenu());
         JSONArray a = eng.localPoints();
         List<Engine.Feature> fs = Engine.features(a);
         if (!fs.isEmpty()) {
@@ -829,6 +836,8 @@ public class MainActivity extends Activity {
         FrameLayout mapFrame = new FrameLayout(this);
         col.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         map = new SiteMapView(this);
+        map.eng = eng;
+        if (eng.s.showBasemap) new Thread(eng::basemap).start();
         mapFrame.addView(map, new FrameLayout.LayoutParams(-1, -1));
 
         // live coordinates box (top-left)
@@ -871,6 +880,7 @@ public class MainActivity extends Activity {
             map.lines = eng.designLines();
             map.points = eng.localPoints();
             map.feats = Engine.features(map.points);
+            map.base = eng.s.showBasemap ? eng.basemapIfLoaded() : null;
             map.invalidate();
             if (g == null) { coords.setText("Belum ada posisi dari receiver"); return; }
             Engine.Height hh = eng.height(f.lat, f.lon, f.ellH(), f.alt, g[3], g[4]);
@@ -1079,6 +1089,182 @@ public class MainActivity extends Activity {
             autoVal.setText("1");
             recBtn.performClick();
         }
+    }
+
+    // ---------------- base map ----------------
+    private void pageBasemap() {
+        text("Gambar DXF (situasi, rencana jalan, batas bidang) ditampilkan abu-abu di bawah peta Ukur dan Stakeout. Koordinat DXF harus dalam sistem koordinat pekerjaan (X = Timur, Y = Utara).", 13, MUTED, false);
+        String nm = eng.basemapName();
+        TextView st = text(nm.isEmpty() ? "Belum ada peta latar untuk pekerjaan ini." : nm + "\nMemuat…", 15, INK, true);
+        CheckBox show = check("Tampilkan di peta", eng.s.showBasemap);
+        show.setOnCheckedChangeListener((b, c) -> { eng.s.showBasemap = c; eng.save(); });
+        button("Impor DXF dari HP", BLUE, v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_OPEN_DXF);
+        });
+        button("Ambil DXF dari file pekerjaan (server)", BLUE, v -> {
+            final List<JSONObject> cand = new ArrayList<>();
+            for (JSONObject f : eng.files()) if (f.optString("file_name").toLowerCase(Locale.ROOT).endsWith(".dxf")) cand.add(f);
+            if (cand.isEmpty()) { toast("Belum ada file DXF di pekerjaan ini (drafter unggah lewat tab File)"); return; }
+            String[] its = new String[cand.size()];
+            for (int i = 0; i < cand.size(); i++) its[i] = cand.get(i).optString("file_name") + "  (" + cand.get(i).optInt("size") / 1024 + " KB)";
+            new AlertDialog.Builder(this).setTitle("DXF di server").setItems(its, (d, w) -> {
+                JSONObject f = cand.get(w);
+                background("Mengunduh " + f.optString("file_name") + "…", () -> eng.downloadBasemap(f.optString("id"), f.optString("file_name")),
+                        r -> { toast("Peta latar terpasang: " + r); render(); });
+            }).show();
+        });
+        if (!nm.isEmpty()) button("Hapus peta latar", RED, v -> { eng.removeBasemap(); render(); });
+        final LinearLayout layers = new LinearLayout(this);
+        layers.setOrientation(LinearLayout.VERTICAL);
+        if (!nm.isEmpty()) {
+            section("Layer (hilangkan centang untuk menyembunyikan)");
+            content.addView(layers);
+            background(null, eng::basemap, r -> {
+                Dxf.Drawing d = (Dxf.Drawing) r;
+                if (d == null) { st.setText(nm + "\nFile tidak bisa dibaca"); return; }
+                st.setText(String.format(Locale.US, "%s\n%s\nN %.1f – %.1f · E %.1f – %.1f", nm, d.describe(), d.minN, d.maxN, d.minE, d.maxE));
+                for (java.util.Map.Entry<String, Integer> en : d.layers.entrySet()) {
+                    CheckBox cb = new CheckBox(this);
+                    cb.setText(en.getKey() + "  (" + en.getValue() + ")");
+                    cb.setTextColor(INK);
+                    cb.setChecked(!eng.layerHidden(en.getKey()));
+                    cb.setOnCheckedChangeListener((b, c) -> eng.setLayerHidden(en.getKey(), !c));
+                    layers.addView(cb);
+                }
+            });
+        }
+    }
+
+    // ---------------- road stakeout ----------------
+    private double roadChain = 0;      // chainage from the start of the centre line, m
+
+    private static double[][] lineArray(JSONObject l) {
+        JSONArray vs = l.optJSONArray("vertices");
+        if (vs == null) return new double[0][];
+        double[][] arr = new double[vs.length()][];
+        for (int i = 0; i < vs.length(); i++) {
+            JSONArray q = vs.optJSONArray(i);
+            arr[i] = q.length() > 2 && !q.isNull(2) ? new double[]{q.optDouble(0), q.optDouble(1), q.optDouble(2)} : new double[]{q.optDouble(0), q.optDouble(1)};
+        }
+        return arr;
+    }
+
+    private void stakeRoad() {
+        mapPage();
+        List<JSONObject> lines = eng.designLines();
+        final List<String> names = new ArrayList<>();
+        for (JSONObject l : lines) names.add(l.optString("name"));
+        if (stakeLine == null && !names.isEmpty()) stakeLine = names.get(0);
+        LinearLayout r1 = row();
+        TextView asl = new TextView(this); asl.setText("As jalan "); asl.setTextColor(MUTED); asl.setTextSize(12.5f);
+        r1.addView(asl);
+        Spinner sp = new Spinner(this);
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        r1.addView(sp, new LinearLayout.LayoutParams(0, -2, 1));
+        int sel = names.indexOf(stakeLine);
+        if (sel >= 0) sp.setSelection(sel);
+        if (names.isEmpty()) text("Belum ada garis desain. Drafter membuat as jalan di Desain Stakeout → garis.", 13, MUTED, false);
+
+        LinearLayout r2 = row();
+        EditText st0 = inlineEdit(r2, "STA awal", fmt(eng.s.roadStart), NUM, 1);
+        EditText itv = inlineEdit(r2, " Interval", fmt(eng.s.roadInterval), NUM, 1);
+        LinearLayout r3 = row();
+        EditText off = inlineEdit(r3, "Offset (kanan +)", fmt(eng.s.roadOffset), NUM, 1);
+        EditText fall = inlineEdit(r3, " Miring %", fmt(eng.s.roadFall), NUM, 0.8f);
+
+        Runnable read = () -> {
+            eng.s.roadStart = num(st0, 0); eng.s.roadInterval = Math.max(0.1, num(itv, 25));
+            eng.s.roadOffset = num(off, 0); eng.s.roadFall = num(fall, 0);
+        };
+        LinearLayout r4 = row();
+        String[] nav = {"◀ STA", "Terdekat", "STA ▶"};
+        for (int i = 0; i < nav.length; i++) {
+            final int k = i;
+            Button b = styled(nav[i], 0xFF606A78);
+            b.setTextSize(13);
+            b.setOnClickListener(v -> {
+                read.run(); eng.save();
+                double step = eng.s.roadInterval;
+                if (k == 0) roadChain = Math.max(0, (Math.ceil(roadChain / step - 1e-6) - 1) * step);
+                else if (k == 2) roadChain = (Math.floor(roadChain / step + 1e-6) + 1) * step;
+                else {
+                    double[] g = eng.currentGrid();
+                    JSONObject l = stakeLine == null ? null : findLine(lines, stakeLine);
+                    if (g != null && l != null) {
+                        double[] so = Geo.stationOffset(lineArray(l), g[0], g[1]);
+                        roadChain = Math.max(0, Math.round(so[0] / step) * step);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            lp.setMargins(k == 0 ? 0 : dp(4), dp(4), k == 2 ? 0 : dp(4), 0);
+            r4.addView(b, lp);
+        }
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> a, View v, int i, long id) {
+                String n = lines.get(i).optString("name");
+                if (!n.equals(stakeLine)) roadChain = 0;
+                stakeLine = n;
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> a) {}
+        });
+
+        TextView navT = liveText(17, INK, true);
+        navT.setTypeface(Typeface.MONOSPACE);
+        final double[][] targetBox = new double[1][];
+        live.add(() -> {
+            read.run();
+            JSONObject l = stakeLine == null ? null : findLine(lines, stakeLine);
+            if (l == null) { navT.setText("Pilih as jalan"); if (map != null) map.targetPt = null; targetBox[0] = null; return; }
+            double[][] cl = lineArray(l);
+            double len = id.survey.rover.core.Road.length(cl);
+            if (roadChain > len) roadChain = len;
+            double[] t = id.survey.rover.core.Road.at(cl, roadChain, eng.s.roadOffset);
+            if (t == null) { navT.setText("STA di luar as"); return; }
+            double tz = id.survey.rover.core.Road.designZ(t[2], eng.s.roadOffset, eng.s.roadFall);
+            targetBox[0] = new double[]{t[0], t[1], tz};
+            if (map != null) { map.targetPt = t; map.targetLine = stakeLine; }
+            String head = String.format(Locale.US, "STA %s  %s %.2f   (panjang %.1f m)", id.survey.rover.core.Road.sta(eng.s.roadStart + roadChain),
+                    eng.s.roadOffset >= 0 ? "Ka" : "Ki", Math.abs(eng.s.roadOffset), len);
+            double[] g = eng.currentGrid();
+            if (g == null) { navT.setText(head + "\nBelum ada posisi"); navT.setTextColor(INK); return; }
+            double[] so = Geo.stationOffset(cl, g[0], g[1]);
+            double dSta = roadChain - so[0], dOff = eng.s.roadOffset - so[1];
+            double dist = Math.hypot(t[0] - g[0], t[1] - g[1]);
+            boolean arrived = dist <= eng.s.stakeTol;
+            String dz = Double.isNaN(tz) ? "" : String.format(Locale.US, "   %s %.3f", g[2] - tz >= 0 ? "Gali" : "Timbun", Math.abs(g[2] - tz));
+            navT.setText(String.format(Locale.US, "%s\n%s %.3f   %s %.3f%s\nJarak %.3f m%s", head,
+                    dSta >= 0 ? "Maju" : "Mundur", Math.abs(dSta), dOff >= 0 ? "Ke kanan" : "Ke kiri", Math.abs(dOff), dz, dist, arrived ? "   ✓ DI POSISI" : ""));
+            navT.setTextColor(arrived ? GREEN : INK);
+        });
+        TextView rec = liveText(13, ORANGE, false);
+        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : ""));
+        buttonPair("REKAM STAKEOUT", GREEN, v -> {
+            if (targetBox[0] == null) { toast("Belum ada target"); return; }
+            String tname = String.format(Locale.US, "%s %s %s%.2f", stakeLine, id.survey.rover.core.Road.sta(eng.s.roadStart + roadChain),
+                    eng.s.roadOffset >= 0 ? "Ka" : "Ki", Math.abs(eng.s.roadOffset));
+            String base = (stakeLine + "_" + id.survey.rover.core.Road.sta(eng.s.roadStart + roadChain)).replaceAll("[^A-Za-z0-9+._-]", "_");
+            int k = 1;
+            String nn = base;
+            while (eng.nameExists(nn)) nn = base + "_" + (++k);
+            final String fname = nn;
+            eng.setRecordTarget(targetBox[0]);
+            eng.startRecord(fname, "jalan " + stakeLine, "stakeout", tname,
+                    (p, err) -> runOnUiThread(() -> toast(fname + " tersimpan" + (p.has("dn") && !p.isNull("dn") ?
+                            String.format(Locale.US, " · dN %.3f dE %.3f", p.optDouble("dn"), p.optDouble("de")) : ""))));
+        }, "Batal", RED, v -> eng.cancelRecord());
+    }
+
+    private static JSONObject findLine(List<JSONObject> lines, String name) {
+        for (JSONObject x : lines) if (x.optString("name").equals(name)) return x;
+        return null;
+    }
+
+    private static String fmt(double v) {
+        return v == Math.rint(v) ? String.valueOf((long) v) : String.format(Locale.US, "%s", v);
     }
 
     // ---------------- local calibration ----------------
@@ -1299,6 +1485,26 @@ public class MainActivity extends Activity {
         background("Sinkron…", () -> { eng.flushQueue(); eng.refreshDesign(); return null; }, r -> { toast("Sinkron selesai · " + eng.syncState()); render(); });
     }
 
+    private void exportMenu() {
+        new AlertDialog.Builder(this).setTitle("Ekspor titik, garis & poligon")
+                .setItems(new String[]{"CSV (Excel, semua kolom)", "DXF (AutoCAD / Civil 3D / QGIS)", "KML (Google Earth)"}, (d, w) -> {
+                    if (w == 0) { exportCsv(); return; }
+                    String base = eng.s.jobName.isEmpty() ? "titik" : eng.s.jobName;
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    if (w == 1) {
+                        i.setType("application/dxf");
+                        i.putExtra(Intent.EXTRA_TITLE, base + ".dxf");
+                        pendingFile = eng.exportDxf().getBytes(StandardCharsets.UTF_8);
+                    } else {
+                        i.setType("application/vnd.google-earth.kml+xml");
+                        i.putExtra(Intent.EXTRA_TITLE, base + ".kml");
+                        pendingFile = eng.exportKml().getBytes(StandardCharsets.UTF_8);
+                    }
+                    startActivityForResult(i, REQ_SAVE_FILE);
+                }).show();
+    }
+
     private void exportCsv() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1310,6 +1516,24 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_OPEN_DXF && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri u = data.getData();
+            String nm = "peta.dxf";
+            try (android.database.Cursor c = getContentResolver().query(u, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) nm = c.getString(idx);
+                }
+            } catch (Exception ignored) {}
+            final String name = nm;
+            background("Membaca " + name + "…", () -> {
+                try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                    if (in == null) throw new java.io.IOException("file tidak bisa dibuka");
+                    return eng.importBasemap(name, Geoid.readAll(in));
+                }
+            }, r -> { toast("Peta latar terpasang: " + r); render(); });
+            return;
+        }
         if (req == REQ_OPEN_GEOID && res == RESULT_OK && data != null && data.getData() != null) {
             final Uri u = data.getData();
             String nm = "geoid_" + System.currentTimeMillis() + ".gtx";

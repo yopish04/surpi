@@ -378,7 +378,7 @@ impl App {
             });
             section(ui, "Features");
             egui::Grid::new("cmp2").striped(true).num_columns(3).spacing([18.0, 6.0]).show(ui, |ui| {
-                row(ui, "Projects, points, codes, export/import", "Same", "CSV/TXT formats; no DXF/SHP yet");
+                row(ui, "Projects, points, codes, export/import", "Same", "CSV/TXT; DXF & KML export of rover points (drafter console); no SHP yet");
                 row(ui, "Point survey (point/polyline/polygon)", "Same", "");
                 row(ui, "Point and line stakeout", "Same", "");
                 row(ui, "GPS status, sky plot, signal", "Same", "Values from the Demo receiver");

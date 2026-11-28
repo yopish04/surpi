@@ -20,7 +20,7 @@ public final class Icons {
 
     public enum G {
         RECEIVER, NTRIP, FOLDER, POINTS, EXPORT, FILE, KEY, GEAR, PIN, STAKE, LINE, CHECKLIST,
-        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
+        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, LAYERS, ROAD, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
     }
 
     public static final int[] BLUE = {0xFF4CC8FF, 0xFF1E96EE};
@@ -170,6 +170,23 @@ public final class Icons {
                     c.drawCircle(x(18), y(78), d(10), solid); c.drawCircle(x(50), y(18), d(10), solid); c.drawCircle(x(82), y(78), d(10), solid);
                     c.drawLine(x(50), y(46), x(50), y(64), line); c.drawLine(x(41), y(55), x(59), y(55), line);
                     break;
+                case LAYERS: {  // stacked sheets
+                    for (int k = 0; k < 3; k++) {
+                        float o = k * 16;
+                        Path p = new Path();
+                        p.moveTo(x(50), y(14 + o)); p.lineTo(x(88), y(32 + o)); p.lineTo(x(50), y(50 + o)); p.lineTo(x(12), y(32 + o)); p.close();
+                        c.drawPath(p, k == 0 ? solid : line);
+                    }
+                    break;
+                }
+                case ROAD: {  // road in perspective with centre dashes
+                    c.drawLine(x(36), y(12), x(14), y(88), line);
+                    c.drawLine(x(64), y(12), x(86), y(88), line);
+                    c.drawLine(x(50), y(14), x(50), y(28), line);
+                    c.drawLine(x(50), y(42), x(50), y(58), line);
+                    c.drawLine(x(50), y(72), x(50), y(88), line);
+                    break;
+                }
                 case POLYGON:
                     c.drawLine(x(14), y(70), x(34), y(18), line); c.drawLine(x(34), y(18), x(86), y(30), line);
                     c.drawLine(x(86), y(30), x(70), y(84), line); c.drawLine(x(70), y(84), x(14), y(70), line);

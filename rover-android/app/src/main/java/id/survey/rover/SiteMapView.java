@@ -11,6 +11,8 @@ import android.view.View;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import id.survey.rover.core.Dxf;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +29,9 @@ public class SiteMapView extends View {
     public List<JSONObject> lines = new ArrayList<>();
     public JSONArray points = new JSONArray();
     public List<Engine.Feature> feats = new ArrayList<>();
+    public Dxf.Drawing base;                  // DXF base map, or null
+    public Engine eng;                        // for the hidden base map layers
+    public double[] targetPt;                 // free target {n, e} (road stakeout), or null
     public String target;                     // design point name, or null
     public String targetLine;                 // design line name, or null
     public boolean follow = true;
@@ -73,6 +78,9 @@ public class SiteMapView extends View {
             if (Double.isNaN(a[0]) || Double.isNaN(a[1])) continue;
             n0 = Math.min(n0, a[0]); n1 = Math.max(n1, a[0]); e0 = Math.min(e0, a[1]); e1 = Math.max(e1, a[1]); k++;
         }
+        if (k == 0 && base != null && !base.isEmpty()) {
+            n0 = base.minN; n1 = base.maxN; e0 = base.minE; e1 = base.maxE; k = 1;
+        }
         if (k == 0) return;
         cn = (n0 + n1) / 2; ce = (e0 + e1) / 2;
         double span = Math.max(20, Math.max(n1 - n0, e1 - e0) * 1.2);
@@ -100,6 +108,32 @@ public class SiteMapView extends View {
         for (double e = Math.floor((ce - halfW) / step) * step; e <= ce + halfW; e += step) c.drawLine(sx(e), 0, sx(e), h, grid);
         for (double n = Math.floor((cn - halfH) / step) * step; n <= cn + halfH; n += step) c.drawLine(0, sy(n), w, sy(n), grid);
 
+        // DXF base map (grey), only what is on screen
+        if (base != null) {
+            double vn0 = cn - halfH, vn1 = cn + halfH, ve0 = ce - halfW, ve1 = ce + halfW;
+            Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG); bp.setStyle(Paint.Style.STROKE); bp.setStrokeWidth(1.2f * dp); bp.setColor(0xFF8E959E);
+            Paint bt = new Paint(Paint.ANTI_ALIAS_FLAG); bt.setColor(0xFF6E757E);
+            int drawn = 0;
+            for (Dxf.Shape sh : base.shapes) {
+                if (sh.maxN < vn0 || sh.minN > vn1 || sh.maxE < ve0 || sh.minE > ve1) continue;
+                if (eng != null && eng.layerHidden(sh.layer)) continue;
+                if (++drawn > 60000) break;
+                if (sh.text != null) {
+                    float px = (float) (sh.textHeight * scale);
+                    if (px < 7 * dp) continue;
+                    bt.setTextSize(Math.min(px, 40 * dp));
+                    c.drawText(sh.text, sx(sh.ne[1]), sy(sh.ne[0]), bt);
+                } else if (sh.vertices() == 1) {
+                    c.drawCircle(sx(sh.ne[1]), sy(sh.ne[0]), 1.8f * dp, bt);
+                } else {
+                    Path bpth = new Path();
+                    bpth.moveTo(sx(sh.ne[1]), sy(sh.ne[0]));
+                    for (int i = 2; i + 1 < sh.ne.length; i += 2) bpth.lineTo(sx(sh.ne[i + 1]), sy(sh.ne[i]));
+                    if (sh.closed) bpth.close();
+                    c.drawPath(bpth, bp);
+                }
+            }
+        }
         // design lines
         for (JSONObject l : lines) {
             JSONArray vs = l.optJSONArray("vertices");
@@ -154,6 +188,13 @@ public class SiteMapView extends View {
             JSONObject t = null;
             if (target != null) for (JSONObject d : design) if (d.optString("name").equals(target)) t = d;
             if (t != null) c.drawLine(x, y, sx(t.optDouble("e")), sy(t.optDouble("n")), guide);
+            if (targetPt != null) {
+                float tx = sx(targetPt[1]), ty = sy(targetPt[0]);
+                c.drawLine(x, y, tx, ty, guide);
+                c.drawCircle(tx, ty, 12 * dp, design1);
+                c.drawLine(tx - 8 * dp, ty, tx + 8 * dp, ty, design1);
+                c.drawLine(tx, ty - 8 * dp, tx, ty + 8 * dp, design1);
+            }
             c.drawCircle(x, y, 9 * dp, meP);
             c.drawCircle(x, y, 9 * dp, ring);
             c.drawLine(x - 16 * dp, y, x - 10 * dp, y, guide);

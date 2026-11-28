@@ -36,4 +36,6 @@ shot 14-cek-geoid       4 --es screen T_GEOID
 shot 15-akun            4 --es screen ACCOUNT
 shot 16-kalibrasi-lokal 5 --es screen CALIB
 shot 17-titik-ukur      4 --es screen POINTS
+shot 18-peta-latar      6 --es screen BASEMAP
+shot 19-stakeout-jalan 12 --es screen STAKE_ROAD --es line AS-JALAN
 ls -la "$OUT"

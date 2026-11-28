@@ -64,6 +64,16 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
    1 titik = geser saja; 2 titik atau lebih = geser + rotasi + skala (4 parameter). Bila Z diisi, tinggi ikut
    dikalibrasi. Residu tiap titik ditampilkan (hitam ≤ 3 cm, oranye ≤ 6 cm, merah lebih).
 
+10. **Peta latar DXF**: *Proyek → Peta Latar (DXF)* → impor DXF dari HP atau ambil dari file pekerjaan (drafter
+    mengunggahnya di tab *File*). Gambar tampil abu-abu di peta Ukur/Stakeout; layer bisa disembunyikan.
+    Didukung: LINE, LWPOLYLINE (termasuk busur), POLYLINE, POINT, TEXT/MTEXT, CIRCLE, ARC, dan blok (INSERT).
+    Koordinat DXF harus sudah dalam sistem koordinat pekerjaan (X = Timur, Y = Utara). DXF biner belum didukung.
+11. **Ekspor**: *Proyek → Ekspor Data* → CSV, DXF (R12, layer = kode, garis/poligon sebagai polyline 3D), atau KML
+    (Google Earth). Konsol drafter punya tombol **Simpan DXF** dan **Simpan KML** di *Titik Ukur*.
+12. **Stakeout jalan**: *Survei → Stakeout Jalan* → pilih as jalan (garis desain), isi STA awal, interval, offset
+    (kanan +, kiri −) dan kemiringan melintang (%) → tombol **◀ STA / Terdekat / STA ▶** memilih titik target.
+    Layar menunjukkan Maju/Mundur, Ke kanan/Ke kiri, Gali/Timbun, dan jarak; hasil direkam dengan nama STA.
+
 **Kalibrasi lokal untuk semua rover**: drafter mengisinya di *Pekerjaan → Kalibrasi lokal horizontal*
 (nama titik ikat yang diukur rover + N/E lokal, atau kosongkan bila titik ikat sudah jadi titik desain)
 → **Hitung kalibrasi** → **Simpan pekerjaan**. Kalibrasi dari drafter selalu didahulukan daripada kalibrasi di HP.
