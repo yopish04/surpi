@@ -173,9 +173,9 @@ public final class Icons {
                 case LAYERS: {  // stacked sheets
                     for (int k = 0; k < 3; k++) {
                         float o = k * 16;
-                        Path p = new Path();
-                        p.moveTo(x(50), y(14 + o)); p.lineTo(x(88), y(32 + o)); p.lineTo(x(50), y(50 + o)); p.lineTo(x(12), y(32 + o)); p.close();
-                        c.drawPath(p, k == 0 ? solid : line);
+                        Path sheet = new Path();
+                        sheet.moveTo(x(50), y(14 + o)); sheet.lineTo(x(88), y(32 + o)); sheet.lineTo(x(50), y(50 + o)); sheet.lineTo(x(12), y(32 + o)); sheet.close();
+                        c.drawPath(sheet, k == 0 ? solid : line);
                     }
                     break;
                 }
