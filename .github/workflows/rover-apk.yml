@@ -24,11 +24,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Uji inti (NMEA, NTRIP, proyeksi, rata-rata epoch)
+      - name: Uji inti (NMEA, NTRIP, proyeksi, rata-rata epoch, COGO, DXF, UBX, RTCM)
         run: |
           mkdir -p /tmp/coretest
           javac -d /tmp/coretest app/src/main/java/id/survey/rover/core/*.java tests/CoreTest.java
-          java -cp /tmp/coretest CoreTest
+          UBX_DUMP=/tmp/ubx_dump.txt java -cp /tmp/coretest CoreTest
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cocokkan perintah u-blox dengan pustaka open-source pyubx2
+        run: |
+          pip install pyubx2
+          python ../.github/scripts/check_ubx.py /tmp/ubx_dump.txt
 
       - uses: gradle/actions/setup-gradle@v4
 

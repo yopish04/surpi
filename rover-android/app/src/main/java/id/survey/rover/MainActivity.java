@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
 
     enum S {
         MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP, CODES,
-        CONNECT, NTRIP, GPS, CMD, ANTENNA,
+        CONNECT, NTRIP, GPS, CMD, ANTENNA, RXMODE, RAWLOG,
         SURVEY, STAKE, STAKE_LINE, STAKE_ROAD, LIMITS, HEIGHT, CALIB,
         COGO
     }
@@ -146,10 +146,27 @@ public class MainActivity extends Activity {
             stakeTarget = in.getStringExtra("target");
             stakeLine = in.getStringExtra("line");
             cogoTool = Math.max(0, Math.min(CogoPages.NAMES.length - 1, in.getIntExtra("tool", 0)));
+            String tcp = in.getStringExtra("tcp");
+            if (tcp != null) {      // emulator test against a virtual u-blox receiver on the build machine
+                eng.s.rxProfile = 1; eng.s.rxPort = 0;
+                eng.connectReceiver("tcp:" + tcp, tcp);
+            }
         }
         render();
         if (start != null && Demo.allowed(this)) {
             try { open(S.valueOf(start)); } catch (IllegalArgumentException ignored) {}
+            if (in.getBooleanExtra("rxdemo", false)) {
+                ui.postDelayed(() -> background(null, () -> {
+                    String e = eng.applyBaseSurveyIn();
+                    eng.s.nsHost = in.getStringExtra("tcp").split(":")[0]; eng.s.nsPort = 2102; eng.s.nsMount = "UJI"; eng.s.nsPass = "rahasia"; eng.s.nsRev2 = false;
+                    eng.startNtripServer();
+                    return e;
+                }, r -> { if (r != null) toast((String) r); }), 6000);
+                ui.postDelayed(() -> {
+                    if (rxStatusView != null && rxStatusView.getParent() != null && content.getParent() instanceof ScrollView)
+                        ((ScrollView) content.getParent()).scrollTo(0, Math.max(0, rxStatusView.getTop() - dp(260)));
+                }, in.getIntExtra("scrollms", 25000));
+            }
         } else if (eng.s.token.isEmpty()) open(S.ACCOUNT);
         ui.post(tick);
     }
@@ -196,6 +213,8 @@ public class MainActivity extends Activity {
             case GPS: return "Status GPS";
             case CMD: return "Perintah Receiver";
             case ANTENNA: return "Antena";
+            case RXMODE: return "Mode Receiver & Base";
+            case RAWLOG: return "Rekam Statik";
             case SURVEY: return "Ukur Titik";
             case STAKE: return "Stakeout Titik";
             case STAKE_LINE: return "Stakeout Garis";
@@ -256,6 +275,8 @@ public class MainActivity extends Activity {
                 l.add(new Item("Status GPS", Icons.G.SAT, Icons.BLUE, () -> open(S.GPS)));
                 l.add(new Item("Perintah Receiver", Icons.G.CMD, Icons.BLUE, () -> open(S.CMD)));
                 l.add(new Item("Antena", Icons.G.ANTENNA, Icons.BLUE, () -> open(S.ANTENNA)));
+                l.add(new Item("Mode Receiver & Base", Icons.G.TRIPOD, Icons.ORANGE, () -> open(S.RXMODE)));
+                l.add(new Item("Rekam Statik", Icons.G.DISK, Icons.BLUE, () -> open(S.RAWLOG)));
                 break;
             case 2:
                 l.add(new Item("Ukur Titik", Icons.G.PIN, Icons.BLUE, () -> open(S.SURVEY)));
@@ -467,6 +488,8 @@ public class MainActivity extends Activity {
             case GPS: pageGps(); break;
             case CMD: pageCmd(); break;
             case ANTENNA: pageAntenna(); break;
+            case RXMODE: pageRxMode(); break;
+            case RAWLOG: pageRawLog(); break;
             case LIMITS: pageLimits(); break;
             case HEIGHT: pageHeight(); break;
             case CALIB: pageCalib(); break;
@@ -621,6 +644,16 @@ public class MainActivity extends Activity {
             eng.connectReceiver(macs.get(i), lbl.substring(0, lbl.lastIndexOf("  (")));
         });
         button("Putuskan", RED, v -> eng.disconnectReceiver());
+        section("Receiver lewat WiFi / TCP");
+        text("Untuk receiver yang memberi NMEA lewat WiFi (TCP), atau server RTKLIB str2str. Isi alamat:port.", 13, MUTED, false);
+        EditText tcp = edit("Alamat:port (mis. 192.168.4.1:9000)", eng.s.tcpAddr, TXT | InputType.TYPE_TEXT_VARIATION_URI);
+        button("Hubungkan TCP", GREEN, v -> {
+            String a = tcp.getText().toString().trim();
+            if (!a.matches(".+:\\d+")) { toast("Format alamat:port, mis. 192.168.4.1:9000"); return; }
+            eng.s.tcpAddr = a; eng.save();
+            RoverService.start(this);
+            eng.connectReceiver("tcp:" + a, a);
+        });
         section("Status");
         TextView st = liveText(13, INK, true);
         live.add(() -> st.setText(eng.btState() + String.format(Locale.US, "\nMasuk %d B · Keluar %d B\nNMEA OK %d / rusak %d",
@@ -1064,6 +1097,167 @@ public class MainActivity extends Activity {
             autoCb.setChecked(true);
             autoVal.setText("1");
             recBtn.performClick();
+        }
+    }
+
+    // ---------------- receiver modes ----------------
+    private Spinner spinner(List<String> items, int sel) {
+        Spinner sp = new Spinner(this);
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
+        sp.setSelection(Math.max(0, Math.min(items.size() - 1, sel)));
+        content.addView(sp);
+        return sp;
+    }
+
+    private TextView rxStatusView;
+
+    private void pageRxMode() {
+        text("Mengatur receiver langsung dari HP. Didukung chip dengan protokol terbuka: u-blox F9P/F9R (dipakai ArduSimple, SparkFun, dan banyak receiver murah) dan Unicore UM980/UM982 (banyak receiver merek lokal memakai papan ini). Merek tertutup (CHC, South, Hi-Target, dll.) diatur lewat aplikasi bawaannya; aplikasi ini tetap membaca NMEA-nya.", 13, MUTED, false);
+        section("Merek / chip receiver");
+        Spinner prof = spinner(java.util.Arrays.asList(Engine.RX_PROFILES), eng.s.rxProfile);
+        section("Port receiver yang tersambung ke Bluetooth/WiFi (u-blox)");
+        Spinner port = spinner(java.util.Arrays.asList("Semua (UART1, UART2, USB)", "UART1", "UART2", "USB"), eng.s.rxPort);
+        section("Laju data");
+        Spinner rate = spinner(java.util.Arrays.asList("1 Hz", "5 Hz", "10 Hz"), eng.s.rxRate >= 10 ? 2 : eng.s.rxRate >= 5 ? 1 : 0);
+        CheckBox save = check("Simpan permanen di receiver (tetap setelah dimatikan)", eng.s.rxSave);
+        Runnable read = () -> {
+            eng.s.rxProfile = prof.getSelectedItemPosition(); eng.s.rxPort = port.getSelectedItemPosition();
+            eng.s.rxRate = new int[]{1, 5, 10}[rate.getSelectedItemPosition()]; eng.s.rxSave = save.isChecked();
+            eng.save();
+        };
+        java.util.function.Consumer<String> report = err -> toast(err == null ? "Perintah terkirim; lihat status di bawah" : err);
+
+        section("Rover");
+        button("Jadikan Rover (NMEA GGA/GSA/GSV/RMC/GST)", BLUE, v -> { read.run(); background(null, eng::applyRover, r -> report.accept((String) r)); });
+
+        section("Base — survey-in (receiver merata-ratakan posisinya sendiri)");
+        LinearLayout r1 = row();
+        EditText dur = inlineEdit(r1, "Lama minimal (s)", String.valueOf(eng.s.svinDur), INT, 1);
+        EditText acc = inlineEdit(r1, " Akurasi target (m)", fmt(eng.s.svinAcc), NUM, 1);
+        button("Jadikan Base: survey-in", ORANGE, v -> {
+            read.run();
+            eng.s.svinDur = Math.max(10, inum(dur, 120)); eng.s.svinAcc = Math.max(0.01, num(acc, 2)); eng.save();
+            background(null, eng::applyBaseSurveyIn, r -> report.accept((String) r));
+        });
+
+        section("Base — di titik yang koordinatnya diketahui");
+        LinearLayout r2 = row();
+        EditText pn = inlineEdit(r2, "Titik", "", TXT, 1);
+        Button pick = styled("Pilih", 0xFF606A78); pick.setTextSize(12.5f);
+        r2.addView(pick, new LinearLayout.LayoutParams(dp(70), dp(40)));
+        LinearLayout r3 = row();
+        EditText la = inlineEdit(r3, "Lintang", "", TXT, 1);
+        EditText lo = inlineEdit(r3, " Bujur", "", TXT, 1);
+        LinearLayout r4 = row();
+        EditText hg = inlineEdit(r4, "Tinggi elipsoid titik (m)", "", NUM, 1);
+        EditText ah = inlineEdit(r4, " Tinggi antena", fmt(eng.s.antHeight), NUM, 0.8f);
+        pick.setOnClickListener(v -> {
+            List<String> names = eng.pointNames();
+            if (names.isEmpty()) { toast("Belum ada titik"); return; }
+            new AlertDialog.Builder(this).setTitle("Titik base").setItems(names.toArray(new String[0]), (d, w) -> {
+                double[] p = eng.lookup(names.get(w));
+                if (p == null) return;
+                double lat = p[3], lon = p[4];
+                if (Double.isNaN(lat)) { double[] g = eng.gridToGeo(p[0], p[1]); lat = g[0]; lon = g[1]; }
+                double gn = eng.geoidN(lat, lon);
+                pn.setText(names.get(w));
+                la.setText(String.format(Locale.US, "%.9f", lat)); lo.setText(String.format(Locale.US, "%.9f", lon));
+                hg.setText(Double.isNaN(p[2]) || Double.isNaN(gn) ? "" : String.format(Locale.US, "%.4f", p[2] + gn));
+                if (Double.isNaN(gn)) toast("N geoid tidak tersedia: isi tinggi elipsoid sendiri");
+            }).show();
+        });
+        text("Tinggi elipsoid titik = elevasi + N geoid (diisi otomatis bila titik punya elevasi). Receiver memakai posisi antena = titik + tinggi antena.", 12.5f, MUTED, false);
+        button("Jadikan Base: koordinat tetap", ORANGE, v -> {
+            read.run();
+            double lat, lon;
+            try { lat = id.survey.rover.core.Cogo.parseAngle(la.getText().toString()); lon = id.survey.rover.core.Cogo.parseAngle(lo.getText().toString()); }
+            catch (Exception x) { toast("Isi lintang dan bujur"); return; }
+            double h = num(hg, Double.NaN);
+            if (Double.isNaN(h)) { toast("Isi tinggi elipsoid titik"); return; }
+            double arp = h + num(ah, 0);
+            final double fLat = lat, fLon = lon;
+            background(null, () -> eng.applyBaseFixed(fLat, fLon, arp), r -> report.accept((String) r));
+        });
+
+        section("Status receiver");
+        TextView st = liveText(13.5f, INK, true);
+        rxStatusView = st;
+        st.setTypeface(Typeface.MONOSPACE);
+        live.add(() -> {
+            StringBuilder sb = new StringBuilder(eng.btState());
+            double[] sv = eng.svin();
+            if (sv != null) sb.append(String.format(Locale.US, "\nSurvey-in: %.0f s · akurasi %.3f m · %.0f epoch · %s",
+                    sv[0], sv[1], sv[2], sv[3] > 0 ? "SELESAI (posisi base terkunci)" : sv[4] > 0 ? "berjalan" : "belum mulai"));
+            java.util.Map<Integer, Long> c = eng.bin.counts();
+            if (!c.isEmpty()) {
+                sb.append("\nRTCM dari receiver:");
+                for (java.util.Map.Entry<Integer, Long> en : c.entrySet()) sb.append(String.format(Locale.US, " %d×%d", en.getKey(), en.getValue()));
+            }
+            String lg = eng.rxLogText();
+            if (!lg.isEmpty()) sb.append("\n").append(lg);
+            st.setText(sb.toString());
+        });
+
+        section("Kirim koreksi base ke caster (NTRIP Server)");
+        text("Agar rover lain (aplikasi ini atau controller merek apa pun) bisa memakai base ini lewat internet. Caster bisa milik sendiri (SNIP, RTKLIB) atau publik seperti rtk2go.com.", 12.5f, MUTED, false);
+        EditText nh = edit("Alamat caster", eng.s.nsHost, TXT | InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout r5 = row();
+        EditText np = inlineEdit(r5, "Port", String.valueOf(eng.s.nsPort), INT, 1);
+        EditText nm = inlineEdit(r5, " Mountpoint", eng.s.nsMount, TXT, 1.6f);
+        LinearLayout r6 = row();
+        EditText nu = inlineEdit(r6, "User (Rev2)", eng.s.nsUser, TXT, 1);
+        EditText ps = inlineEdit(r6, " Password", eng.s.nsPass, TXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 1);
+        CheckBox r2b = check("NTRIP versi 2 (Rev2)", eng.s.nsRev2);
+        button("Mulai kirim ke caster", GREEN, v -> {
+            eng.s.nsHost = nh.getText().toString().trim(); eng.s.nsPort = inum(np, 2101); eng.s.nsMount = nm.getText().toString().trim();
+            eng.s.nsUser = nu.getText().toString().trim(); eng.s.nsPass = ps.getText().toString(); eng.s.nsRev2 = r2b.isChecked(); eng.save();
+            if (eng.s.nsHost.isEmpty() || eng.s.nsMount.isEmpty()) { toast("Isi alamat caster dan mountpoint"); return; }
+            RoverService.start(this);
+            eng.startNtripServer();
+        });
+        button("Hentikan", RED, v -> eng.ntripSrv.stop());
+        TextView ns = liveText(13, INK, true);
+        live.add(() -> {
+            long ago = eng.ntripSrv.lastSentMs() == 0 ? -1 : (System.currentTimeMillis() - eng.ntripSrv.lastSentMs()) / 1000;
+            ns.setText(eng.ntripSrv.status() + String.format(Locale.US, "\nTerkirim %.1f KB%s", eng.ntripSrv.bytesSent() / 1024.0, ago < 0 ? "" : " · terakhir " + ago + " s lalu"));
+        });
+    }
+
+    private void pageRawLog() {
+        text("Merekam data mentah receiver ke file di HP untuk pengolahan statik (post-processing). u-blox: RAWX/SFRBX (.ubx); Unicore: RTCM MSM7 (.rtcm3); merek lain: semua data yang dikirim receiver (atur output mentahnya lewat aplikasi bawaan). Ubah ke RINEX dengan RTKLIB (gratis, open source): convbin lalu olah di RTKPOST.", 13, MUTED, false);
+        TextView prof = text("Receiver: " + Engine.RX_PROFILES[eng.s.rxProfile] + " (ubah di Mode Receiver)", 13.5f, BLUE, false);
+        LinearLayout r = row();
+        EditText pt = inlineEdit(r, "Nama titik", "", TXT, 1);
+        EditText ah = inlineEdit(r, " Tinggi antena", fmt(eng.s.antHeight), NUM, 0.8f);
+        TextView st = liveText(15, INK, true);
+        live.add(() -> { st.setText(eng.rawState()); st.setTextColor(eng.rawOn() ? GREEN : INK); });
+        button("Mulai rekam", GREEN, v -> {
+            if (eng.rawOn()) { toast("Sedang merekam"); return; }
+            background(null, () -> eng.startRaw(pt.getText().toString(), num(ah, eng.s.antHeight)), res -> toast(res == null ? "Mulai merekam" : (String) res));
+        });
+        button("Berhenti", RED, v -> background(null, () -> { eng.stopRaw(); return null; }, res -> render()));
+        section("File rekaman (ketuk untuk simpan/hapus)");
+        List<java.io.File> fs = eng.rawFiles();
+        if (fs.isEmpty()) text("Belum ada.", 14, MUTED, false);
+        for (java.io.File f : fs) {
+            TextView t = text(String.format(Locale.US, "%s\n%.1f KB · %s", f.getName(), f.length() / 1024.0,
+                    new java.text.SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US).format(new java.util.Date(f.lastModified()))), 14, INK, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setPadding(0, dp(6), 0, dp(6));
+            t.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"Simpan ke HP", "Hapus"}, (d, w) -> {
+                if (w == 0) {
+                    try { pendingFile = java.nio.file.Files.readAllBytes(f.toPath()); } catch (Exception x) { toast(x.getMessage()); return; }
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/octet-stream");
+                    i.putExtra(Intent.EXTRA_TITLE, f.getName());
+                    startActivityForResult(i, REQ_SAVE_FILE);
+                } else {
+                    f.delete();
+                    new java.io.File(f.getPath() + ".json").delete();
+                    render();
+                }
+            }).show());
         }
     }
 

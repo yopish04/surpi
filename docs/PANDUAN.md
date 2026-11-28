@@ -86,6 +86,22 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
 15. **Foto titik**: tombol **Foto** di Ukur Titik (untuk titik terakhir) atau ketuk titik di *Titik Ukur* → kamera / galeri.
     Foto diperkecil (maks 1600 px) dan dikirim ke server saat sinkron; drafter membukanya dengan tombol **Foto n** di *Titik Ukur*.
 
+16. **Mode Receiver & Base** (*Perangkat*): untuk chip berprotokol terbuka — **u-blox ZED-F9P/F9R** (ArduSimple,
+    SparkFun, dan banyak receiver murah) dan **Unicore UM980/UM982/UM960** (dipakai banyak receiver merek lokal).
+    Tombol **Jadikan Rover**, **Base: survey-in** (receiver merata-ratakan posisinya), atau **Base: koordinat tetap**
+    (titik diketahui + tinggi antena). Status menampilkan ACK/NAK dari receiver, kemajuan survey-in (u-blox), dan
+    jenis RTCM yang keluar. **Kirim koreksi ke caster (NTRIP Server)** meneruskan RTCM base ke caster
+    (milik sendiri atau publik seperti rtk2go.com) sehingga rover merek apa pun bisa memakainya.
+    Merek tertutup (CHC, South, Hi-Target, dll.) tetap diatur lewat aplikasi bawaannya.
+17. **Rekam Statik** (*Perangkat*): merekam data mentah (u-blox RAWX/SFRBX `.ubx`, Unicore RTCM MSM7 `.rtcm3`)
+    ke HP; ubah ke RINEX dengan RTKLIB `convbin` dan olah di RTKPOST (gratis, open source).
+18. **Receiver WiFi/TCP**: *Koneksi Receiver → Receiver lewat WiFi / TCP* (alamat:port), juga untuk server RTKLIB `str2str`.
+
+Pengujian receiver: semua 77 kunci konfigurasi u-blox dicocokkan otomatis dengan pustaka open-source **pyubx2**
+di setiap build (pengujian ini menemukan dan memperbaiki 4 nomor kunci posisi base yang salah). Di emulator,
+aplikasi disambungkan ke receiver u-blox tiruan (pyubx2/pyrtcm) dan caster tiruan: perintah survey-in diterima,
+ACK kembali, RTCM sampai ke caster dengan CRC benar. Belum diuji dengan receiver fisik.
+
 **Kalibrasi lokal untuk semua rover**: drafter mengisinya di *Pekerjaan → Kalibrasi lokal horizontal*
 (nama titik ikat yang diukur rover + N/E lokal, atau kosongkan bila titik ikat sudah jadi titik desain)
 → **Hitung kalibrasi** → **Simpan pekerjaan**. Kalibrasi dari drafter selalu didahulukan daripada kalibrasi di HP.

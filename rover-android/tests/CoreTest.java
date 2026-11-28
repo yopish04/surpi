@@ -3,9 +3,12 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.nio.file.*;
 
 public class CoreTest {
     static int fails = 0;
+    static String hex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x & 0xff)); return s.toString(); }
+    static byte[] unhex(String h) { byte[] b = new byte[h.length() / 2]; for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16); return b; }
     static void ok(boolean c, String what) { System.out.println((c ? "PASS " : "FAIL ") + what); if (!c) fails++; }
 
     static String withSum(String body) {
@@ -213,6 +216,70 @@ public class CoreTest {
             ok(Math.abs(Cogo.parseAngle("123 30 36") - 123.51) < 1e-12 && Math.abs(Cogo.parseAngle("45°30'0\"") - 45.5) < 1e-12, "cogo: baca sudut DMS");
             double k = Cogo.gridScale(Geo.Proj.utm(48, true), -6.2, 105.0 + 1.0);   // 1° east of the UTM 48 central meridian (105°)
             ok(Math.abs(k - 0.9996 * (1 + Math.pow(Math.toRadians(1) * Math.cos(Math.toRadians(6.2)), 2) / 2)) < 2e-6, "cogo: faktor skala grid (" + k + ")");
+        }
+        // ---- receivers: UBX, RTCM 3, Unicore, NTRIP server ----
+        {
+            byte[] monver = Ubx.frame(0x0A, 0x04, new byte[0]);
+            ok(hex(monver).equals("b5620a0400000e34"), "UBX: frame + checksum (MON-VER)");
+            List<byte[]> vs = Ubx.valset(Ubx.LAYER_RAM | Ubx.LAYER_BBR, Ubx.rover(2, 5));
+            byte[] v0 = vs.get(0);
+            ok(vs.size() == 1 && (v0[2] & 0xff) == 0x06 && (v0[3] & 0xff) == 0x8A && v0[7] == 3, "UBX: CFG-VALSET rover");
+            long[] hp = Ubx.hp(-6.123456789 * 1e7);
+            ok(hp[0] == -61234567 && hp[1] == -89, "UBX: lintang presisi tinggi (" + hp[0] + ", " + hp[1] + ")");
+            byte[] r1005 = unhex("d300133ed7d30202980edeef34b4bd62ac0941986f33360b98");
+            ok(Rtcm3.crc24q(r1005, 0, r1005.length - 3) == 0x360b98 && Rtcm3.type(r1005) == 1005, "RTCM3: CRC-24Q dan tipe 1005");
+            final List<Integer> types = new ArrayList<>();
+            final List<String> ubx = new ArrayList<>();
+            Rtcm3 split = new Rtcm3(new Rtcm3.Listener() {
+                public void onRtcm(int t, byte[] f, int len) { types.add(t); }
+                public void onUbx(int c, int i, byte[] p) { ubx.add(c + "/" + i + "/" + (p.length > 1 ? (p[0] & 0xff) + "-" + (p[1] & 0xff) : "")); }
+            });
+            ByteArrayOutputStream mix = new ByteArrayOutputStream();
+            mix.write("$GPGGA,123519,4807.038,N,01131.000,E,4,08,0.9,545.4,M,46.9,M,1.0,0001*7C\r\n".getBytes());
+            mix.write(r1005);
+            mix.write(Ubx.frame(0x05, 0x01, new byte[]{0x06, (byte) 0x8A}));
+            mix.write(new byte[]{(byte) 0xD3, 0x00, 0x02, 0x01, 0x02, 0x00, 0x00, 0x00});   // broken CRC
+            mix.write(r1005);
+            byte[] mb = mix.toByteArray();
+            for (int i = 0; i < mb.length; i += 7) split.feed(Arrays.copyOfRange(mb, i, Math.min(mb.length, i + 7)), Math.min(7, mb.length - i));
+            ok(types.size() == 2 && types.get(0) == 1005 && ubx.size() == 1 && ubx.get(0).equals("5/1/6-138") && split.bad() == 1, "RTCM3/UBX: pisah aliran campuran " + types + ubx);
+            List<String> uc = Unicore.rover(5, true);
+            ok(uc.contains("MODE ROVER") && uc.contains("GPGGA 0.2") && uc.get(uc.size() - 1).equals("SAVECONFIG"), "Unicore: perintah rover 5 Hz");
+            ok(Unicore.baseFixed(-6.2, 106.8, 40.1234, false).get(1).equals("MODE BASE -6.2000000000 106.8000000000 40.1234"), "Unicore: base koordinat tetap");
+            // NTRIP server against a local caster
+            ServerSocket cs = new ServerSocket(0);
+            final String[] got = new String[2];
+            Thread caster = new Thread(() -> {
+                try (Socket c = cs.accept()) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.ISO_8859_1));
+                    got[0] = br.readLine();
+                    String l; while ((l = br.readLine()) != null && !l.isEmpty()) {}
+                    c.getOutputStream().write("ICY 200 OK\r\n".getBytes()); c.getOutputStream().flush();
+                    char[] in = new char[r1005.length]; int k = 0;
+                    while (k < in.length) { int rd = br.read(in, k, in.length - k); if (rd < 0) break; k += rd; }
+                    byte[] bb = new byte[k]; for (int i = 0; i < k; i++) bb[i] = (byte) in[i];
+                    got[1] = hex(bb);
+                } catch (Exception e) { e.printStackTrace(); }
+            });
+            caster.start();
+            NtripServer ns = new NtripServer();
+            ns.host = "127.0.0.1"; ns.port = cs.getLocalPort(); ns.mount = "BASE1"; ns.pass = "rahasia";
+            ns.start();
+            for (int w = 0; w < 100 && !ns.isConnected(); w++) Thread.sleep(20);
+            ns.offer(r1005, r1005.length);
+            caster.join(3000); ns.stop(); cs.close();
+            ok("SOURCE rahasia /BASE1".equals(got[0]) && hex(r1005).equals(got[1]), "NTRIP server: SOURCE dan kirim RTCM ke caster");
+            if (System.getenv("UBX_DUMP") != null) {
+                StringBuilder sb = new StringBuilder();
+                for (Map.Entry<String, Long> en : Ubx.KEYS.entrySet()) sb.append("KEY ").append(en.getKey()).append(' ').append(String.format("0x%08x", en.getValue())).append('\n');
+                String[] names = {"rover", "survey-in", "fixed", "static"};
+                Map<String, Long>[] sets = new Map[]{Ubx.rover(0, 5), Ubx.baseSurveyIn(2, 120, 2.0), Ubx.baseFixed(0, -6.123456789, 106.987654321, 41.2345, 0.02), Ubx.staticRaw(0, true, 1)};
+                for (int i = 0; i < sets.length; i++) {
+                    for (Map.Entry<String, Long> en : sets[i].entrySet()) sb.append("SET ").append(names[i]).append(' ').append(en.getKey()).append(' ').append(en.getValue()).append('\n');
+                    for (byte[] fr : Ubx.valset(Ubx.LAYER_RAM, sets[i])) sb.append("FRAME ").append(names[i]).append(' ').append(hex(fr)).append('\n');
+                }
+                Files.write(Paths.get(System.getenv("UBX_DUMP")), sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
         }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);

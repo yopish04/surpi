@@ -28,6 +28,10 @@ import id.survey.rover.core.Geo;
 import id.survey.rover.core.Geoid;
 import id.survey.rover.core.Helmert2D;
 import id.survey.rover.core.Nmea;
+import id.survey.rover.core.NtripServer;
+import id.survey.rover.core.Rtcm3;
+import id.survey.rover.core.Ubx;
+import id.survey.rover.core.Unicore;
 import id.survey.rover.core.NtripClient;
 import id.survey.rover.core.VerticalFit;
 
@@ -74,6 +78,16 @@ public final class Engine {
         public boolean showBasemap = true;
         public String hiddenLayers = "";     // base map layers switched off, separated by \n
         public double roadStart = 0, roadInterval = 25, roadOffset = 0, roadFall = 0;
+        public int rxProfile = 0;            // 0 any brand (NMEA), 1 u-blox F9, 2 Unicore UM9xx
+        public int rxPort = 0;               // u-blox port: 0 all UARTs + USB, 1 UART1, 2 UART2, 3 USB
+        public int rxRate = 1;               // Hz
+        public boolean rxSave = false;       // keep the settings after power off
+        public int svinDur = 120;            // s
+        public double svinAcc = 2.0;         // m
+        public String tcpAddr = "";          // host:port of a WiFi / TCP receiver
+        public String nsHost = "", nsMount = "", nsUser = "", nsPass = "";
+        public int nsPort = 2101;
+        public boolean nsRev2 = false;
     }
 
     public static final int H_ELLIPSOID = 0, H_RECEIVER = 1, H_GEOID = 2;
@@ -113,7 +127,11 @@ public final class Engine {
         prefs = c.getSharedPreferences("rover", Context.MODE_PRIVATE);
         load();
         bt = new BluetoothLink(new BluetoothLink.Listener() {
-            @Override public void onBytes(byte[] buf, int len) { nmea.feed(buf, 0, len); }
+            @Override public void onBytes(byte[] buf, int len) {
+                nmea.feed(buf, 0, len);
+                bin.feed(buf, len);
+                rawWrite(buf, len);
+            }
             @Override public void onState(String st, boolean connected) {
                 btState = st;
                 if (connected) sendInitCommands();
@@ -172,6 +190,11 @@ public final class Engine {
         s.hiddenLayers = prefs.getString("hiddenLayers", "");
         s.roadStart = pf("roadStart", 0f); s.roadInterval = pf("roadInterval", 25f);
         s.roadOffset = pf("roadOffset", 0f); s.roadFall = pf("roadFall", 0f);
+        s.rxProfile = prefs.getInt("rxProfile", 0); s.rxPort = prefs.getInt("rxPort", 0); s.rxRate = prefs.getInt("rxRate", 1);
+        s.rxSave = prefs.getBoolean("rxSave", false); s.svinDur = prefs.getInt("svinDur", 120); s.svinAcc = pf("svinAcc", 2f);
+        s.tcpAddr = prefs.getString("tcpAddr", "");
+        s.nsHost = prefs.getString("nsHost", ""); s.nsPort = prefs.getInt("nsPort", 2101); s.nsMount = prefs.getString("nsMount", "");
+        s.nsUser = prefs.getString("nsUser", ""); s.nsPass = prefs.getString("nsPass", ""); s.nsRev2 = prefs.getBoolean("nsRev2", false);
     }
 
     public synchronized void save() {
@@ -191,6 +214,10 @@ public final class Engine {
                 .putBoolean("showBasemap", s.showBasemap).putString("hiddenLayers", s.hiddenLayers)
                 .putFloat("roadStart", (float) s.roadStart).putFloat("roadInterval", (float) s.roadInterval)
                 .putFloat("roadOffset", (float) s.roadOffset).putFloat("roadFall", (float) s.roadFall)
+                .putInt("rxProfile", s.rxProfile).putInt("rxPort", s.rxPort).putInt("rxRate", s.rxRate).putBoolean("rxSave", s.rxSave)
+                .putInt("svinDur", s.svinDur).putFloat("svinAcc", (float) s.svinAcc).putString("tcpAddr", s.tcpAddr)
+                .putString("nsHost", s.nsHost).putInt("nsPort", s.nsPort).putString("nsMount", s.nsMount)
+                .putString("nsUser", s.nsUser).putString("nsPass", s.nsPass).putBoolean("nsRev2", s.nsRev2)
                 .apply();
     }
 
@@ -242,6 +269,154 @@ public final class Engine {
             bt.write(b, b.length);
             try { Thread.sleep(150); } catch (InterruptedException ignored) {}
         }
+    }
+
+    // ---------- receiver modes (u-blox / Unicore), base → caster, raw logging ----------
+    public final NtripServer ntripSrv = new NtripServer();
+    public final Rtcm3 bin = new Rtcm3(new Rtcm3.Listener() {
+        @Override public void onRtcm(int type, byte[] frame, int len) { ntripSrv.offer(frame, len); }
+        @Override public void onUbx(int cls, int id, byte[] p) {
+            if (cls == 0x05 && p.length >= 2) rxLog((id == 1 ? "Diterima receiver (ACK): " : "DITOLAK receiver (NAK): ") + Ubx.name(p[0] & 0xff, p[1] & 0xff));
+            else if (cls == 0x01 && id == 0x3B) svin = Ubx.svin(p);
+        }
+    });
+    private volatile double[] svin;
+    private final java.util.LinkedList<String> rxLog = new java.util.LinkedList<>();
+    public static final String[] RX_PROFILES = {"Semua merek (NMEA saja)", "u-blox ZED-F9P / F9R", "Unicore UM980 / UM982 / UM960"};
+
+    private synchronized void rxLog(String m) {
+        rxLog.addFirst(new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + m);
+        while (rxLog.size() > 8) rxLog.removeLast();
+    }
+
+    public synchronized String rxLogText() { return android.text.TextUtils.join("\n", rxLog); }
+
+    /** u-blox survey-in progress {duration s, accuracy m, observations, valid, active}, or null. */
+    public double[] svin() { return svin; }
+
+    private int layers() { return Ubx.LAYER_RAM | Ubx.LAYER_BBR | (s.rxSave ? Ubx.LAYER_FLASH : 0); }
+
+    private String sendUbx(java.util.Map<String, Long> cfg, String what) {
+        if (!bt.isConnected()) return "Receiver belum terhubung";
+        for (byte[] f : Ubx.valset(layers(), cfg)) { bt.write(f, f.length); try { Thread.sleep(120); } catch (InterruptedException ignored) {} }
+        rxLog("Dikirim: " + what + " (" + cfg.size() + " setelan)");
+        return null;
+    }
+
+    private String sendLines(List<String> cmds, String what) {
+        if (!bt.isConnected()) return "Receiver belum terhubung";
+        for (String c : cmds) { sendCommand(c); try { Thread.sleep(150); } catch (InterruptedException ignored) {} }
+        rxLog("Dikirim: " + what + " (" + cmds.size() + " perintah)");
+        return null;
+    }
+
+    /** Returns a problem text, or null when the commands were sent. */
+    public String applyRover() {
+        svin = null;
+        switch (s.rxProfile) {
+            case 1: return sendUbx(Ubx.rover(s.rxPort, s.rxRate), "mode Rover");
+            case 2: return sendLines(Unicore.rover(s.rxRate, s.rxSave), "mode Rover");
+            default: return "Pilih merek/chip receiver dulu; untuk merek lain atur mode lewat aplikasi bawaan receiver";
+        }
+    }
+
+    public String applyBaseSurveyIn() {
+        svin = null;
+        bin.reset();
+        switch (s.rxProfile) {
+            case 1: return sendUbx(Ubx.baseSurveyIn(s.rxPort, s.svinDur, s.svinAcc), "Base survey-in " + s.svinDur + " s");
+            case 2: return sendLines(Unicore.baseSurveyIn(s.svinDur, s.svinAcc, s.svinAcc * 1.5, s.rxSave), "Base survey-in " + s.svinDur + " s");
+            default: return "Pilih merek/chip receiver dulu";
+        }
+    }
+
+    /** Base on a known point: latitude, longitude (deg) and ellipsoidal height of the antenna (m). */
+    public String applyBaseFixed(double lat, double lon, double hEll) {
+        svin = null;
+        bin.reset();
+        switch (s.rxProfile) {
+            case 1: return sendUbx(Ubx.baseFixed(s.rxPort, lat, lon, hEll, 0.02), String.format(Locale.US, "Base tetap %.8f, %.8f, %.3f", lat, lon, hEll));
+            case 2: return sendLines(Unicore.baseFixed(lat, lon, hEll, s.rxSave), String.format(Locale.US, "Base tetap %.8f, %.8f, %.3f", lat, lon, hEll));
+            default: return "Pilih merek/chip receiver dulu";
+        }
+    }
+
+    public void startNtripServer() {
+        ntripSrv.host = s.nsHost; ntripSrv.port = s.nsPort; ntripSrv.mount = s.nsMount;
+        ntripSrv.user = s.nsUser; ntripSrv.pass = s.nsPass; ntripSrv.rev2 = s.nsRev2;
+        ntripSrv.start();
+    }
+
+    // raw (static) logging
+    private java.io.OutputStream raw;
+    private File rawFile;
+    private long rawStart, rawBytes;
+
+    File rawDir() {
+        File d = new File(ctx.getFilesDir(), "raw");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private void rawWrite(byte[] b, int len) {
+        boolean failed = false;
+        synchronized (this) {
+            if (raw == null) return;
+            try { raw.write(b, 0, len); rawBytes += len; } catch (IOException e) { failed = true; }
+        }
+        if (failed) stopRaw();
+    }
+
+    public synchronized boolean rawOn() { return raw != null; }
+    public synchronized String rawState() {
+        if (raw == null) return "Tidak merekam";
+        long sec = (System.currentTimeMillis() - rawStart) / 1000;
+        return String.format(Locale.US, "Merekam %s · %02d:%02d:%02d · %.1f KB", rawFile.getName(), sec / 3600, sec / 60 % 60, sec % 60, rawBytes / 1024.0);
+    }
+
+    /** Start a static session: switch on raw output (u-blox / Unicore) and write every byte from the receiver to a file. */
+    public String startRaw(String point, double antH) {
+        String err = null;
+        if (s.rxProfile == 1) err = sendUbx(Ubx.staticRaw(s.rxPort, true, s.rxRate), "data mentah RAWX/SFRBX");
+        else if (s.rxProfile == 2) err = sendLines(Unicore.staticRaw(true, s.rxRate), "data mentah RTCM MSM7");
+        if (err != null && s.rxProfile != 0) return err;
+        String ext = s.rxProfile == 1 ? "ubx" : s.rxProfile == 2 ? "rtcm3" : "raw";
+        String nm = (point == null || point.trim().isEmpty() ? "STATIK" : point.trim()).replaceAll("[^A-Za-z0-9_-]", "_")
+                + "_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + "." + ext;
+        synchronized (this) {
+            try {
+                rawFile = new File(rawDir(), nm);
+                raw = new java.io.BufferedOutputStream(new FileOutputStream(rawFile), 65536);
+                rawStart = System.currentTimeMillis(); rawBytes = 0;
+                JSONObject meta = new JSONObject().put("point", point).put("antenna_height", antH).put("receiver", RX_PROFILES[s.rxProfile])
+                        .put("start", isoNow()).put("job", s.jobName);
+                try (FileOutputStream o = new FileOutputStream(new File(rawDir(), nm + ".json"))) { o.write(meta.toString(1).getBytes(StandardCharsets.UTF_8)); }
+            } catch (Exception e) { raw = null; return "Tidak bisa membuat file: " + e.getMessage(); }
+        }
+        return null;
+    }
+
+    public void stopRaw() {
+        synchronized (this) {
+            if (raw == null) return;
+            try { raw.close(); } catch (IOException ignored) {}
+            raw = null;
+            try {
+                File mf = new File(rawDir(), rawFile.getName() + ".json");
+                JSONObject meta = new JSONObject(new String(Files.readAllBytes(mf.toPath()), StandardCharsets.UTF_8));
+                meta.put("end", isoNow()).put("bytes", rawBytes);
+                try (FileOutputStream o = new FileOutputStream(mf)) { o.write(meta.toString(1).getBytes(StandardCharsets.UTF_8)); }
+            } catch (Exception ignored) {}
+        }
+        if (s.rxProfile == 1 && bt.isConnected()) sendUbx(Ubx.staticRaw(s.rxPort, false, s.rxRate), "matikan data mentah");
+        else if (s.rxProfile == 2 && bt.isConnected()) sendLines(Unicore.staticRaw(false, s.rxRate), "matikan data mentah");
+    }
+
+    public List<File> rawFiles() {
+        List<File> out = new ArrayList<>();
+        File[] fs = rawDir().listFiles((d, n) -> !n.endsWith(".json"));
+        if (fs != null) { java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified())); java.util.Collections.addAll(out, fs); }
+        return out;
     }
 
     public void sendCommand(String c) {

@@ -44,4 +44,22 @@ shot 22-cogo-bagi-luas  6 --es screen COGO --ei tool 13 --ez cogodemo true
 shot 23-cogo-volume     6 --es screen COGO --ei tool 14 --ez cogodemo true
 shot 24-cogo-tikungan   6 --es screen COGO --ei tool 18 --ez cogodemo true
 shot 25-pustaka-kode    4 --es screen CODES
+
+# --- receiver test: virtual u-blox F9P + NTRIP caster on the build machine (pyubx2 / pyrtcm) ---
+: > /tmp/vr_log.txt; : > /tmp/caster_log.txt
+python3 .github/scripts/virtual_receiver.py > /tmp/vr_out.txt 2>&1 &
+VR=$!
+sleep 3
+shot 26-receiver-base 40 --es screen RXMODE --es tcp 10.0.2.2:5018 --ez rxdemo true --ei scrollms 36000
+kill $VR 2>/dev/null
+echo "=== receiver tiruan menerima:"; sort /tmp/vr_log.txt | uniq -c
+echo "=== caster menerima:"; sort /tmp/caster_log.txt | uniq -c
+cat /tmp/vr_out.txt | tail -5
+RX_OK=1
+grep -q "CFG CFG_TMODE_MODE=1" /tmp/vr_log.txt || { echo "GAGAL: receiver tidak menerima perintah survey-in"; RX_OK=0; }
+grep -q "REQUEST SOURCE rahasia /UJI" /tmp/caster_log.txt || { echo "GAGAL: caster tidak menerima SOURCE"; RX_OK=0; }
+grep -q "RTCM 1005 .*crc=OK" /tmp/caster_log.txt || { echo "GAGAL: RTCM 1005 tidak sampai ke caster"; RX_OK=0; }
+grep -q "crc=SALAH" /tmp/caster_log.txt && { echo "GAGAL: ada RTCM rusak"; RX_OK=0; }
+cp /tmp/vr_log.txt "$OUT/rover-26-receiver-log.txt"; cat /tmp/caster_log.txt >> "$OUT/rover-26-receiver-log.txt"
+[ "$RX_OK" = 1 ] && echo "UJI RECEIVER LULUS"
 ls -la "$OUT"

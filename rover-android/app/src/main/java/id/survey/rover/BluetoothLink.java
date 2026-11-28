@@ -16,6 +16,8 @@ import java.util.UUID;
  * (CHC, South, Hi-Target, Stonex, ComNav, Emlid, Unistrong, Trimble, Leica...) exposes NMEA on
  * an SPP port and accepts RTCM on the same port, so one link handles both directions.
  * Pair the receiver in Android Bluetooth settings first.
+ * An address "tcp:host:port" opens a TCP connection instead (receivers with WiFi, RTKLIB str2str,
+ * or a test receiver on a computer).
  */
 @SuppressLint("MissingPermission")
 public final class BluetoothLink {
@@ -28,7 +30,7 @@ public final class BluetoothLink {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private final Listener listener;
-    private volatile BluetoothSocket socket;
+    private volatile java.io.Closeable socket;
     private volatile OutputStream out;
     private volatile boolean wanted = false;
     private volatile boolean connected = false;
@@ -65,7 +67,7 @@ public final class BluetoothLink {
     }
 
     private void closeSocket() {
-        BluetoothSocket s = socket;
+        java.io.Closeable s = socket;
         socket = null;
         out = null;
         if (s != null) try { s.close(); } catch (IOException ignored) {}
@@ -100,14 +102,26 @@ public final class BluetoothLink {
         byte[] buf = new byte[4096];
         while (wanted) {
             try {
-                if (ad == null || !ad.isEnabled()) throw new IOException("Bluetooth HP mati");
+                InputStream in;
                 listener.onState("Menghubungkan " + name + "…", false);
-                ad.cancelDiscovery();
-                BluetoothDevice dev = ad.getRemoteDevice(address);
-                BluetoothSocket s = open(dev);
-                socket = s;
-                out = s.getOutputStream();
-                InputStream in = s.getInputStream();
+                if (address.startsWith("tcp:")) {
+                    String hp = address.substring(4);
+                    int c = hp.lastIndexOf(':');
+                    java.net.Socket t = new java.net.Socket();
+                    t.connect(new java.net.InetSocketAddress(hp.substring(0, c), Integer.parseInt(hp.substring(c + 1))), 8000);
+                    t.setTcpNoDelay(true);
+                    socket = t;
+                    out = t.getOutputStream();
+                    in = t.getInputStream();
+                } else {
+                    if (ad == null || !ad.isEnabled()) throw new IOException("Bluetooth HP mati");
+                    ad.cancelDiscovery();
+                    BluetoothDevice dev = ad.getRemoteDevice(address);
+                    BluetoothSocket s = open(dev);
+                    socket = s;
+                    out = s.getOutputStream();
+                    in = s.getInputStream();
+                }
                 connected = true;
                 listener.onState("Terhubung: " + name, true);
                 while (wanted) {
@@ -118,7 +132,7 @@ public final class BluetoothLink {
             } catch (SecurityException e) {
                 listener.onState("Izin Bluetooth belum diberikan", false);
                 wanted = false;
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 if (wanted) listener.onState("Terputus (" + e.getMessage() + "), mencoba lagi…", false);
             } finally {
                 connected = false;
