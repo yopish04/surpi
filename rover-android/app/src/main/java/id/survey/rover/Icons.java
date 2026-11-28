@@ -192,10 +192,25 @@ public final class Icons {
                     c.drawLine(x(50), y(66), x(76), y(66), line);
                     break;
                 case SYNC:
-                    c.drawArc(r(14, 14, 86, 86), 200, 230, false, line);
-                    c.drawLine(x(80), y(70), x(90), y(84), line); c.drawLine(x(80), y(70), x(66), y(78), line);
+                    arcArrow(c, 190, 135);
+                    arcArrow(c, 10, 135);
                     break;
             }
+        }
+
+        /** Arc of radius 32 round the centre with a filled arrow head at its end (angles clockwise, degrees). */
+        private void arcArrow(Canvas c, float start, float sweep) {
+            c.drawArc(r(18, 18, 82, 82), start, sweep - 12, false, line);
+            double a = Math.toRadians(start + sweep);
+            float ex = 50 + 32 * (float) Math.cos(a), ey = 50 + 32 * (float) Math.sin(a);
+            float tx = -(float) Math.sin(a), ty = (float) Math.cos(a);       // direction of travel
+            float bx = ex - tx * 14, by = ey - ty * 14;                       // base centre of the head
+            Path h = new Path();
+            h.moveTo(x(ex + tx * 2), y(ey + ty * 2));
+            h.lineTo(x(bx - ty * 10), y(by + tx * 10));
+            h.lineTo(x(bx + ty * 10), y(by - tx * 10));
+            h.close();
+            c.drawPath(h, solid);
         }
 
         private void pin(Canvas c, float cx, float top, float w) {
