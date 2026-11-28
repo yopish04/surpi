@@ -4,7 +4,7 @@ use crate::app::{card, danger, parse, primary, section, App, GREEN};
 use crate::gnss::Solution;
 use crate::icons::{BLUE, RED};
 use crate::model::{self, Point, PointKind};
-use crate::server::{self, b64_encode, job_coord_system, solution_label, vertical_fit, Tag};
+use crate::server::{self, b64_encode, features, helmert_fit, job_coord_system, poly_area, poly_length, raw_ne, solution_label, vertical_fit, Tag};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, RichText, Sense, Shape, Stroke};
 use serde_json::{json, Value};
 
@@ -226,6 +226,31 @@ impl App {
                 }
             }
         }
+        // lines and polygons measured by the rovers
+        for (_, name, geom, v) in features(&self.srv.points) {
+            let px: Vec<egui::Pos2> = v.iter().map(|(n, e)| to_px(*n, *e)).collect();
+            if px.len() < 2 {
+                continue;
+            }
+            let col = Color32::from_rgb(0x2F, 0x6B, 0xD8);
+            if geom == "polygon" && px.len() > 2 {
+                let mut closed = px.clone();
+                closed.push(px[0]);
+                // light fill drawn as a fan of triangles from the first vertex (fine for building outlines)
+                let mut mesh = egui::Mesh::default();
+                for q in &px {
+                    mesh.colored_vertex(*q, Color32::from_rgba_unmultiplied(0x2F, 0x6B, 0xD8, 40));
+                }
+                for i in 1..px.len() as u32 - 1 {
+                    mesh.add_triangle(0, i, i + 1);
+                }
+                p.add(Shape::mesh(mesh));
+                p.add(Shape::line(closed, Stroke::new(2.0_f32, col)));
+            } else {
+                p.add(Shape::line(px.clone(), Stroke::new(2.0_f32, col)));
+            }
+            p.text(px[0] + vec2(4.0, -6.0), Align2::LEFT_BOTTOM, name, small.clone(), col);
+        }
         // measured points: dark dots (stakeout results green)
         for q in self.srv.points.iter().rev().take(3000) {
             if let (Some(n), Some(e)) = (q["n"].as_f64(), q["e"].as_f64()) {
@@ -268,6 +293,9 @@ impl App {
         };
         if let Some(vert) = &self.srv.job_vertical {
             v["vertical"] = vert.clone();
+        }
+        if let Some(h) = &self.srv.job_horizontal {
+            v["horizontal"] = h.clone();
         }
         v
     }
@@ -358,6 +386,19 @@ impl App {
             if self.srv.bm_rows.is_empty() {
                 self.srv.bm_rows.push((String::new(), String::new()));
             }
+            self.srv.job_horizontal = if c["horizontal"].is_object() { Some(c["horizontal"].clone()) } else { None };
+            self.srv.cal_fix_scale = c["horizontal"]["fix_scale"].as_bool().unwrap_or(false);
+            self.srv.cal_rows = c["horizontal"]["points"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|q| (s(q, "measured"), q["N"].as_f64().map(|x| format!("{:.4}", x)).unwrap_or_default(), q["E"].as_f64().map(|x| format!("{:.4}", x)).unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if self.srv.cal_rows.is_empty() {
+                self.srv.cal_rows.push((String::new(), String::new(), String::new()));
+            }
             if let Some(v) = self.srv.job_vertical.as_mut() {
                 // residual list was saved for filled rows only; line it up with the rebuilt table
                 let r: Vec<Value> = v["residuals"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| !x.is_null()).collect();
@@ -447,6 +488,8 @@ impl App {
         ui.add_space(8.0);
         self.srv_job_heights(ui);
         ui.add_space(8.0);
+        self.srv_job_horizontal(ui);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             if primary(ui, "Simpan pekerjaan").clicked() {
                 if self.srv.job_name.trim().is_empty() {
@@ -468,6 +511,8 @@ impl App {
                 self.srv.job_desc.clear();
                 self.srv.job_vertical = None;
                 self.srv.bm_rows = vec![(String::new(), String::new())];
+                self.srv.job_horizontal = None;
+                self.srv.cal_rows = vec![(String::new(), String::new(), String::new())];
             }
         });
     }
@@ -532,7 +577,8 @@ impl App {
                 }
                 self.srv.points.iter().rev().find(|p| s(p, "name") == nm).map(|p| {
                     let z = p["z_raw"].as_f64().unwrap_or(num(p, "z"));
-                    (num(p, "n"), num(p, "e"), z, s(p, "rover"))
+                    let (n, e) = raw_ne(p);
+                    (n, e, z, s(p, "rover"))
                 })
             })
             .collect();
@@ -650,6 +696,142 @@ impl App {
         }
     }
 
+    /// Horizontal local calibration of the job (applies to every rover).
+    fn srv_job_horizontal(&mut self, ui: &mut egui::Ui) {
+        let measured: Vec<Option<(f64, f64, String)>> = self
+            .srv
+            .cal_rows
+            .iter()
+            .map(|(name, _, _)| {
+                let nm = name.trim();
+                if nm.is_empty() {
+                    return None;
+                }
+                self.srv.points.iter().rev().find(|p| s(p, "name") == nm).map(|p| {
+                    let (n, e) = raw_ne(p);
+                    (n, e, s(p, "rover"))
+                })
+            })
+            .collect();
+        let res: Vec<Value> = self.srv.job_horizontal.as_ref().and_then(|h| h["residuals"].as_array().cloned()).unwrap_or_default();
+        let mut remove: Option<usize> = None;
+        let mut compute = false;
+        let design = self.srv.design.clone();
+        card(ui, |ui| {
+            section(ui, "Kalibrasi lokal horizontal (opsional)");
+            ui.label(RichText::new("Untuk proyek dengan koordinat lokal: rover mengukur titik ikat, lalu isi koordinat lokalnya. Kosongkan N/E bila titik ikat sudah ada sebagai titik desain dengan nama yang sama. 1 titik = geser; 2 titik atau lebih = geser + rotasi + skala.").color(MUTED).size(13.0));
+            egui::Grid::new("calrows").striped(true).num_columns(7).spacing([14.0, 6.0]).show(ui, |ui| {
+                for h in ["Titik ikat (diukur rover)", "N lokal", "E lokal", "N, E GNSS", "Rover", "Residu dN / dE", ""] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for (i, row) in self.srv.cal_rows.iter_mut().enumerate() {
+                    ui.add(egui::TextEdit::singleline(&mut row.0).desired_width(140.0).hint_text("CP1"));
+                    let d = design.iter().find(|d| s(d, "name") == row.0.trim());
+                    ui.add(egui::TextEdit::singleline(&mut row.1).desired_width(120.0).hint_text(d.map(|d| format!("{:.3}", num(d, "n"))).unwrap_or_default()));
+                    ui.add(egui::TextEdit::singleline(&mut row.2).desired_width(120.0).hint_text(d.map(|d| format!("{:.3}", num(d, "e"))).unwrap_or_default()));
+                    match measured.get(i).cloned().flatten() {
+                        Some((n, e, rover)) => {
+                            ui.monospace(format!("{} , {}", f3(n), f3(e)));
+                            ui.label(rover);
+                        }
+                        None => {
+                            ui.label(RichText::new(if row.0.trim().is_empty() { "" } else { "belum diukur" }).color(MUTED));
+                            ui.label("");
+                        }
+                    }
+                    match res.get(i) {
+                        Some(r) if r.is_array() => {
+                            let (a, b) = (r[0].as_f64().unwrap_or(f64::NAN), r[1].as_f64().unwrap_or(f64::NAN));
+                            let h = a.hypot(b);
+                            let col = if h <= 0.03 { GREEN } else if h <= 0.06 { ORANGE } else { RED };
+                            ui.label(RichText::new(format!("{:+.3} / {:+.3}", a, b)).color(col).strong());
+                        }
+                        _ => {
+                            ui.label("");
+                        }
+                    }
+                    if ui.small_button("Hapus").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("+ Baris titik ikat").clicked() {
+                    self.srv.cal_rows.push((String::new(), String::new(), String::new()));
+                }
+                ui.checkbox(&mut self.srv.cal_fix_scale, "Skala tetap 1");
+                if primary(ui, "Hitung kalibrasi").clicked() {
+                    compute = true;
+                }
+                if self.srv.job_horizontal.is_some() && ui.button("Hapus kalibrasi").clicked() {
+                    self.srv.job_horizontal = None;
+                }
+            });
+            if let Some(h) = &self.srv.job_horizontal {
+                ui.label(RichText::new(format!(
+                    "Kalibrasi: {} titik · skala {:+.1} ppm · rotasi {:+.5}° · rms {:.3} m (tersimpan saat pekerjaan disimpan; titik lama tetap, titik baru rover memakai ini)",
+                    h["count"].as_i64().unwrap_or(0), num(h, "scale_ppm"), num(h, "rot_deg"), num(h, "rms")
+                )).strong().color(BLUE));
+            }
+        });
+        if let Some(i) = remove {
+            self.srv.cal_rows.remove(i);
+            if self.srv.cal_rows.is_empty() {
+                self.srv.cal_rows.push((String::new(), String::new(), String::new()));
+            }
+            self.srv.job_horizontal = None;
+        }
+        if compute {
+            let (mut n, mut e, mut bn, mut be) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let mut rows_json = Vec::new();
+            let mut problems = Vec::new();
+            for (i, (name, kn, ke)) in self.srv.cal_rows.iter().enumerate() {
+                let nm = name.trim();
+                if nm.is_empty() {
+                    continue;
+                }
+                let d = design.iter().find(|d| s(d, "name") == nm);
+                let known_n = parse(kn).or(d.and_then(|d| d["n"].as_f64()));
+                let known_e = parse(ke).or(d.and_then(|d| d["e"].as_f64()));
+                match (measured.get(i).cloned().flatten(), known_n, known_e) {
+                    (Some((mn, me, _)), Some(a), Some(b)) if mn.is_finite() && me.is_finite() => {
+                        n.push(mn);
+                        e.push(me);
+                        bn.push(a);
+                        be.push(b);
+                        rows_json.push(json!({ "measured": nm, "N": a, "E": b, "n": mn, "e": me }));
+                    }
+                    (None, _, _) => problems.push(format!("{nm} belum diukur rover")),
+                    _ => problems.push(format!("koordinat lokal {nm} belum diisi")),
+                }
+            }
+            if !problems.is_empty() {
+                self.toast(problems.join("; "));
+            } else if let Some(f) = helmert_fit(&n, &e, &bn, &be, self.srv.cal_fix_scale) {
+                let mut per_row = Vec::new();
+                let mut k = 0;
+                for (name, _, _) in &self.srv.cal_rows {
+                    if name.trim().is_empty() {
+                        per_row.push(Value::Null);
+                    } else {
+                        per_row.push(json!([f.res_n[k], f.res_e[k]]));
+                        k += 1;
+                    }
+                }
+                self.srv.job_horizontal = Some(json!({
+                    "n0": f.n0, "e0": f.e0, "N0": f.big_n0, "E0": f.big_e0, "a": f.a, "b": f.b,
+                    "count": n.len(), "rms": f.rms, "scale_ppm": f.scale_ppm(), "rot_deg": f.rot_deg(),
+                    "fix_scale": self.srv.cal_fix_scale, "points": rows_json, "residuals": per_row,
+                }));
+                self.toast(format!("Kalibrasi lokal dari {} titik, rms {:.3} m. Simpan pekerjaan agar dipakai rover.", n.len(), f.rms));
+            } else {
+                self.toast("Isi minimal 1 titik ikat yang sudah diukur");
+            }
+        }
+    }
+
     // ---------------- measured points ----------------
     fn srv_points(&mut self, ui: &mut egui::Ui) {
         let job_name = self.srv.job_name();
@@ -669,16 +851,17 @@ impl App {
         ui.horizontal(|ui| {
             if primary(ui, "Simpan CSV").clicked() {
                 let path = model::exports_dir().join(format!("{}_titik_{}.csv", job_name, model::now_string().replace([':', ' '], "-")));
-                let mut text = String::from("Nama,Kode,Rover,Jenis,Northing,Easting,Elevasi,Lintang,Bujur,TinggiElipsoid,TinggiAntena,Solusi,HRMS,VRMS,PDOP,Sat,Epoch,Target,dN,dE,dZ,Waktu,ZsebelumKalibrasi,UndulasiGeoid,SumberTinggi\n");
+                let mut text = String::from("Nama,Kode,Rover,Jenis,Northing,Easting,Elevasi,Lintang,Bujur,TinggiElipsoid,TinggiAntena,Solusi,HRMS,VRMS,PDOP,Sat,Epoch,Target,dN,dE,dZ,Waktu,ZsebelumKalibrasi,UndulasiGeoid,SumberTinggi,Geometri,Fitur,NsebelumKalibrasi,EsebelumKalibrasi\n");
                 for p in &rows {
                     text.push_str(&format!(
-                        "{},{},{},{},{:.4},{:.4},{:.4},{:.9},{:.9},{:.4},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+                        "{},{},{},{},{:.4},{:.4},{:.4},{:.9},{:.9},{:.4},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
                         s(p, "name"), s(p, "code"), s(p, "rover"), s(p, "kind"),
                         num(p, "n"), num(p, "e"), num(p, "z"), num(p, "lat"), num(p, "lon"), num(p, "h"), num(p, "ant_height"),
                         solution_label(p["solution"].as_i64().unwrap_or(0)), f3(num(p, "hrms")), f3(num(p, "vrms")), f1(num(p, "pdop")),
                         p["sats"].as_i64().unwrap_or(0), p["epochs"].as_i64().unwrap_or(1), s(p, "target_name"),
                         f3(num(p, "dn")), f3(num(p, "de")), f3(num(p, "dz")), s(p, "measured_at"),
-                        f3(num(p, "z_raw")), f3(num(p, "geoid_n")), s(p, "height_src")
+                        f3(num(p, "z_raw")), f3(num(p, "geoid_n")), s(p, "height_src"),
+                        s(p, "geom"), s(p, "feature"), f3(raw_ne(p).0), f3(raw_ne(p).1)
                     ));
                 }
                 let res = std::fs::create_dir_all(model::exports_dir()).and_then(|_| std::fs::write(&path, text));
@@ -738,12 +921,38 @@ impl App {
                 }
             }
         });
+        let feats = features(&rows);
+        if !feats.is_empty() {
+            ui.add_space(6.0);
+            card(ui, |ui| {
+                section(ui, "Garis & poligon dari rover");
+                egui::Grid::new("srvfeats").striped(true).num_columns(5).spacing([16.0, 4.0]).show(ui, |ui| {
+                    for h in ["Nama", "Jenis", "Rover", "Titik", "Panjang / keliling · luas"] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                    for (rover, name, geom, v) in &feats {
+                        let poly = geom == "polygon";
+                        ui.label(name.as_str());
+                        ui.label(if poly { "poligon" } else { "garis" });
+                        ui.label(rover.as_str());
+                        ui.label(v.len().to_string());
+                        ui.monospace(if poly {
+                            format!("{:.3} m · {:.2} m²", poly_length(v, true), poly_area(v))
+                        } else {
+                            format!("{:.3} m", poly_length(v, false))
+                        });
+                        ui.end_row();
+                    }
+                });
+            });
+        }
         ui.add_space(6.0);
         let mut del: Option<String> = None;
         card(ui, |ui| {
             egui::ScrollArea::both().max_height(520.0).auto_shrink([false, true]).show(ui, |ui| {
-                egui::Grid::new("srvpts").striped(true).num_columns(14).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for h in ["Nama", "Kode", "Rover", "Jenis", "N", "E", "Z", "Solusi", "HRMS", "VRMS", "Epoch", "Target dN/dE/dZ", "Waktu", ""] {
+                egui::Grid::new("srvpts").striped(true).num_columns(15).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for h in ["Nama", "Kode", "Rover", "Jenis", "Garis/Poligon", "N", "E", "Z", "Solusi", "HRMS", "VRMS", "Epoch", "Target dN/dE/dZ", "Waktu", ""] {
                         ui.label(RichText::new(h).strong());
                     }
                     ui.end_row();
@@ -753,6 +962,11 @@ impl App {
                         ui.label(s(p, "code"));
                         ui.label(s(p, "rover"));
                         ui.label(s(p, "kind"));
+                        ui.label(match p["geom"].as_str().unwrap_or("point") {
+                            "line" => format!("garis {}", s(p, "feature")),
+                            "polygon" => format!("poligon {}", s(p, "feature")),
+                            _ => String::new(),
+                        });
                         ui.monospace(f3(num(p, "n")));
                         ui.monospace(f3(num(p, "e")));
                         ui.monospace(f3(num(p, "z")));

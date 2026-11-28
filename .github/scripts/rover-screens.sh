@@ -23,7 +23,7 @@ shot 01-menu-proyek     8 --ei tab 0 --es screen MAIN
 shot 02-menu-perangkat  4 --ei tab 1 --es screen MAIN
 shot 03-menu-survei     4 --ei tab 2 --es screen MAIN
 shot 04-menu-alat       4 --ei tab 3 --es screen MAIN
-shot 05-ukur-titik     10 --es screen SURVEY
+shot 05-ukur-garis-otomatis 16 --es screen SURVEY --ez autodemo true
 shot 06-stakeout-titik 12 --es screen STAKE --es target PT-05
 shot 07-stakeout-garis 10 --es screen STAKE_LINE --es line AS-JALAN
 shot 08-status-gps      5 --es screen GPS
@@ -34,4 +34,6 @@ shot 12-syarat-rekam    4 --es screen LIMITS
 shot 13-pekerjaan       4 --es screen JOB
 shot 14-cek-geoid       4 --es screen T_GEOID
 shot 15-akun            4 --es screen ACCOUNT
+shot 16-kalibrasi-lokal 5 --es screen CALIB
+shot 17-titik-ukur      4 --es screen POINTS
 ls -la "$OUT"

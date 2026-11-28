@@ -48,6 +48,7 @@ import java.util.Set;
 
 import id.survey.rover.core.Geo;
 import id.survey.rover.core.Geoid;
+import id.survey.rover.core.Helmert2D;
 import id.survey.rover.core.Nmea;
 import id.survey.rover.core.NtripClient;
 
@@ -61,7 +62,7 @@ public class MainActivity extends Activity {
     enum S {
         MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT,
         CONNECT, NTRIP, GPS, CMD, ANTENNA,
-        SURVEY, STAKE, STAKE_LINE, LIMITS, HEIGHT,
+        SURVEY, STAKE, STAKE_LINE, LIMITS, HEIGHT, CALIB,
         T_INVERSE, T_CONVERT, T_GEOID
     }
 
@@ -196,6 +197,7 @@ public class MainActivity extends Activity {
             case STAKE_LINE: return "Stakeout Garis";
             case LIMITS: return "Syarat Rekam";
             case HEIGHT: return "Tinggi & Geoid";
+            case CALIB: return "Kalibrasi Lokal";
             case T_INVERSE: return "Inverse";
             case T_CONVERT: return "Konversi Koordinat";
             case T_GEOID: return "Cek Geoid";
@@ -233,6 +235,7 @@ public class MainActivity extends Activity {
         switch (t) {
             case 0:
                 l.add(new Item("Pekerjaan", Icons.G.FOLDER, Icons.ORANGE, () -> open(S.JOB)));
+                l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
                 l.add(new Item("Titik Ukur", Icons.G.POINTS, Icons.BLUE, () -> open(S.POINTS)));
                 l.add(new Item("Ekspor CSV", Icons.G.EXPORT, Icons.BLUE, this::exportCsv));
                 l.add(new Item("File dari Drafter", Icons.G.FILE, Icons.BLUE, () -> open(S.FILES)));
@@ -253,6 +256,7 @@ public class MainActivity extends Activity {
                 l.add(new Item("Stakeout Garis", Icons.G.LINE, Icons.BLUE, () -> open(S.STAKE_LINE)));
                 l.add(new Item("Syarat Rekam", Icons.G.CHECKLIST, Icons.BLUE, () -> open(S.LIMITS)));
                 l.add(new Item("Tinggi & Geoid", Icons.G.GEOID, Icons.BLUE, () -> open(S.HEIGHT)));
+                l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
                 break;
             default:
                 l.add(new Item("Inverse", Icons.G.INVERSE, Icons.BLUE, () -> open(S.T_INVERSE)));
@@ -456,6 +460,7 @@ public class MainActivity extends Activity {
             case ANTENNA: pageAntenna(); break;
             case LIMITS: pageLimits(); break;
             case HEIGHT: pageHeight(); break;
+            case CALIB: pageCalib(); break;
             case T_INVERSE: pageInverse(); break;
             case T_CONVERT: pageConvert(); break;
             case T_GEOID: pageGeoidTool(); break;
@@ -495,8 +500,13 @@ public class MainActivity extends Activity {
         live.add(() -> pend.setText(eng.pendingCount() + " titik menunggu upload · " + eng.syncState()));
         button("Sinkron sekarang", BLUE, v -> syncNow());
         button("Simpan CSV ke HP", BLUE, v -> exportCsv());
-        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ")");
         JSONArray a = eng.localPoints();
+        List<Engine.Feature> fs = Engine.features(a);
+        if (!fs.isEmpty()) {
+            section("Garis & poligon");
+            for (Engine.Feature f : fs) text(featureText(f), 14, INK, false);
+        }
+        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ")");
         if (a.length() == 0) text("Belum ada titik.", 14, MUTED, false);
         for (int i = a.length() - 1; i >= 0 && i >= a.length() - 200; i--) {
             JSONObject p = a.optJSONObject(i);
@@ -860,9 +870,10 @@ public class MainActivity extends Activity {
             map.design = eng.designPoints();
             map.lines = eng.designLines();
             map.points = eng.localPoints();
+            map.feats = Engine.features(map.points);
             map.invalidate();
             if (g == null) { coords.setText("Belum ada posisi dari receiver"); return; }
-            Engine.Height hh = eng.height(f.lat, f.lon, f.ellH(), f.alt, g[0], g[1]);
+            Engine.Height hh = eng.height(f.lat, f.lon, f.ellH(), f.alt, g[3], g[4]);
             coords.setText(String.format(Locale.US, "N %.3f\nE %.3f\nZ %.3f  (%s)", g[0], g[1], g[2], hh.src));
         });
 
@@ -913,6 +924,25 @@ public class MainActivity extends Activity {
         r.addView(x, p1); r.addView(y, p2);
     }
 
+    private static String featureText(Engine.Feature f) {
+        double[][] v = f.arr();
+        boolean poly = f.geom.equals("polygon");
+        return String.format(Locale.US, "%s %s · %d titik · keliling/panjang %.3f m%s", poly ? "Poligon" : "Garis", f.name, v.length,
+                Helmert2D.length(v, poly), poly ? String.format(Locale.US, " · luas %.2f m²", Helmert2D.area(v)) : "");
+    }
+
+    private String newFeatureName(int geom) {
+        String base = geom == 2 ? "PL" : "G";
+        JSONArray a = eng.localPoints();
+        while (true) {
+            String n = base + eng.s.featureSeq;
+            boolean used = false;
+            for (int i = 0; i < a.length() && !used; i++) used = n.equals(a.optJSONObject(i).optString("feature"));
+            if (!used) return n;
+            eng.s.featureSeq++;
+        }
+    }
+
     private void survey() {
         mapPage();
         LinearLayout r1 = row();
@@ -926,35 +956,255 @@ public class MainActivity extends Activity {
             rb.setText(types[i]); rb.setTextColor(INK); rb.setId(100 + i);
             type.addView(rb, new RadioGroup.LayoutParams(0, -2, 1));
         }
-        type.check(100);
+        type.check(100 + Math.max(0, Math.min(2, eng.s.geomType)));
         content.addView(type, new LinearLayout.LayoutParams(-1, -2));
+
+        // line / polygon name and running length / area
+        LinearLayout fr = row();
+        EditText feat = inlineEdit(fr, "Nama garis", eng.s.feature, TXT, 1);
+        Button fnew = styled("Baru", 0xFF606A78);
+        fnew.setTextSize(13);
+        fr.addView(fnew, new LinearLayout.LayoutParams(dp(80), dp(40)));
+        TextView finfo = liveText(12.5f, BLUE, false);
+        Runnable geomUi = () -> {
+            int g = type.getCheckedRadioButtonId() - 100;
+            fr.setVisibility(g == 0 ? View.GONE : View.VISIBLE);
+            finfo.setVisibility(g == 0 ? View.GONE : View.VISIBLE);
+            ((TextView) fr.getChildAt(0)).setText(g == 2 ? "Nama poligon" : "Nama garis");
+            if (g != 0 && feat.getText().toString().trim().isEmpty()) feat.setText(newFeatureName(g));
+        };
+        type.setOnCheckedChangeListener((gr, id) -> {
+            eng.s.geomType = id - 100;
+            String f = feat.getText().toString().trim();
+            if (eng.s.geomType != 0 && (f.isEmpty() || (eng.s.geomType == 2) != f.startsWith("PL"))) feat.setText(newFeatureName(eng.s.geomType));
+            eng.s.feature = feat.getText().toString().trim(); eng.save();
+            geomUi.run();
+        });
+        fnew.setOnClickListener(v -> {
+            eng.s.featureSeq++;
+            feat.setText(newFeatureName(Math.max(1, eng.s.geomType)));
+            eng.s.feature = feat.getText().toString().trim(); eng.save();
+            if (eng.autoOn()) toast("Rekam otomatis lanjut ke " + eng.s.feature);
+        });
+        live.add(() -> {
+            String fn = feat.getText().toString().trim();
+            String geom = type.getCheckedRadioButtonId() == 102 ? "polygon" : "line";
+            Engine.Feature hit = null;
+            for (Engine.Feature f : Engine.features(eng.localPoints())) if (f.name.equals(fn) && f.geom.equals(geom)) hit = f;
+            finfo.setText(hit == null ? fn + ": belum ada titik" : featureText(hit));
+        });
+        geomUi.run();
+        final boolean demoAuto = Demo.allowed(this) && getIntent() != null && getIntent().getBooleanExtra("autodemo", false);
+
         LinearLayout r2 = row();
         EditText ant = inlineEdit(r2, "Tinggi antena", String.format(Locale.US, "%.3f", eng.s.antHeight), NUM, 1);
         TextView rec = new TextView(this);
         rec.setTextSize(13); rec.setTextColor(ORANGE);
         rec.setPadding(dp(8), 0, 0, 0);
         r2.addView(rec, new LinearLayout.LayoutParams(0, -2, 1.4f));
-        live.add(() -> rec.setText(eng.recording() ? "● " + eng.recordState() : eng.recordState()));
+        live.add(() -> rec.setText(eng.recording() || eng.autoOn() ? "● " + eng.recordState() : eng.recordState()));
+
+        // automatic recording
+        LinearLayout r3 = row();
+        CheckBox autoCb = new CheckBox(this);
+        autoCb.setText("Otomatis tiap"); autoCb.setTextColor(INK);
+        autoCb.setChecked(eng.autoOn());
+        r3.addView(autoCb);
+        EditText autoVal = new EditText(this);
+        autoVal.setText(String.format(Locale.US, "%s", eng.s.autoValue == Math.rint(eng.s.autoValue) ? String.valueOf((long) eng.s.autoValue) : String.valueOf(eng.s.autoValue)));
+        autoVal.setInputType(NUM); autoVal.setSingleLine(true); autoVal.setTextSize(14); autoVal.setTextColor(INK);
+        r3.addView(autoVal, new LinearLayout.LayoutParams(dp(64), -2));
+        Spinner autoMode = new Spinner(this);
+        autoMode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"meter", "detik"}));
+        autoMode.setSelection(eng.s.autoMode == 2 ? 1 : 0);
+        r3.addView(autoMode, new LinearLayout.LayoutParams(0, -2, 1));
+
         TextView last = liveText(12.5f, MUTED, false);
-        last.setText(String.format(Locale.US, "Syarat: %s, %d epoch, HRMS ≤ %.3f, VRMS ≤ %.3f", eng.s.lim.fixedOnly ? "Fixed" : "Fixed/Float",
+        last.setText(String.format(Locale.US, "Syarat: %s, %d epoch (otomatis 1 epoch), HRMS ≤ %.3f, VRMS ≤ %.3f", eng.s.lim.fixedOnly ? "Fixed" : "Fixed/Float",
                 eng.s.lim.epochs, eng.s.lim.maxHrms, eng.s.lim.maxVrms));
-        buttonPair("REKAM", GREEN, v -> {
+
+        Engine.RecordDone done = (p, err) -> runOnUiThread(() -> {
+            last.setText(String.format(Locale.US, "%s tersimpan%s · N %.3f E %.3f Z %.3f · %d epoch",
+                    p.optString("name"), p.optString("feature").isEmpty() ? "" : " (" + p.optString("feature") + ")",
+                    p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), p.optInt("epochs")));
+            name.setText(eng.nextName());
+        });
+        LinearLayout br = row();
+        Button recBtn = styled(eng.autoOn() ? "BERHENTI" : autoCb.isChecked() ? "MULAI OTOMATIS" : "REKAM", eng.autoOn() ? RED : GREEN);
+        Button cancel = styled("Batal", RED);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(48), 2); p1.setMargins(0, dp(6), dp(6), 0);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(48), 1); p2.setMargins(dp(6), dp(6), 0, 0);
+        br.addView(recBtn, p1); br.addView(cancel, p2);
+        Runnable btnUi = () -> {
+            boolean on = eng.autoOn();
+            recBtn.setText(on ? "BERHENTI" : autoCb.isChecked() ? "MULAI OTOMATIS" : "REKAM");
+            recBtn.setBackgroundColor(on ? RED : GREEN);
+        };
+        autoCb.setOnCheckedChangeListener((b, c) -> { if (!c && eng.autoOn()) eng.stopAuto(); btnUi.run(); });
+        recBtn.setOnClickListener(v -> {
+            if (eng.autoOn()) { eng.stopAuto(); btnUi.run(); return; }
+            if (eng.s.jobId.isEmpty()) toast("Belum pilih pekerjaan: titik disimpan di HP saja");
+            eng.s.antHeight = num(ant, eng.s.antHeight);
+            int g = type.getCheckedRadioButtonId() - 100;
+            String geom = g == 1 ? "line" : g == 2 ? "polygon" : "point";
+            String fn = g == 0 ? "" : feat.getText().toString().trim();
+            if (g != 0 && fn.isEmpty()) { toast("Nama garis / poligon kosong"); return; }
+            eng.s.feature = g == 0 ? eng.s.feature : fn;
+            String c = code.getText().toString().trim();
+            if (autoCb.isChecked()) {
+                eng.s.autoMode = autoMode.getSelectedItemPosition() == 1 ? 2 : 1;
+                eng.s.autoValue = Math.max(0.1, num(autoVal, 2));
+                String n = name.getText().toString().trim();
+                if (!n.isEmpty() && !eng.nameExists(n)) {
+                    // the typed name sets the numbering of the automatic points
+                    int i = n.length();
+                    while (i > 0 && Character.isDigit(n.charAt(i - 1))) i--;
+                    if (i < n.length()) { eng.s.pointPrefix = n.substring(0, i); eng.s.nextIndex = Integer.parseInt(n.substring(i)); }
+                }
+                eng.save();
+                eng.startAuto(c, geom, fn, done);
+                btnUi.run();
+                return;
+            }
+            eng.save();
             String n = name.getText().toString().trim();
             if (n.isEmpty()) { toast("Nama titik kosong"); return; }
             if (eng.nameExists(n)) { toast("Nama " + n + " sudah dipakai"); return; }
-            if (eng.s.jobId.isEmpty()) toast("Belum pilih pekerjaan: titik disimpan di HP saja");
-            eng.s.antHeight = num(ant, eng.s.antHeight); eng.save();
-            int k = type.getCheckedRadioButtonId() - 100;
-            String c = code.getText().toString().trim();
-            if (k == 1) c = c.isEmpty() ? "garis" : c + " (garis)";
-            if (k == 2) c = c.isEmpty() ? "poligon" : c + " (poligon)";
-            eng.startRecord(n, c, "survey", null, (p, err) -> runOnUiThread(() -> {
-                last.setText(String.format(Locale.US, "%s tersimpan · N %.3f E %.3f Z %.3f · sebaran %.3f m · %d epoch",
-                        p.optString("name"), p.optDouble("n"), p.optDouble("e"), p.optDouble("z"),
-                        Math.hypot(p.optDouble("sd_n"), p.optDouble("sd_e")), p.optInt("epochs")));
-                name.setText(eng.nextName());
-            }));
-        }, "Batal", RED, v -> eng.cancelRecord());
+            eng.startRecord(n, c, "survey", null, geom, fn, 0, done);
+        });
+        cancel.setOnClickListener(v -> { if (eng.autoOn()) eng.stopAuto(); else eng.cancelRecord(); btnUi.run(); });
+        if (demoAuto && !eng.autoOn()) {
+            type.check(101);
+            autoCb.setChecked(true);
+            autoVal.setText("1");
+            recBtn.performClick();
+        }
+    }
+
+    // ---------------- local calibration ----------------
+    private void pageCalib() {
+        TextView st = liveText(14, INK, true);
+        live.add(() -> st.setText(eng.horizontalStatus()));
+        if (eng.horizontalFromJob())
+            text("Pekerjaan ini sudah memakai kalibrasi lokal dari drafter (berlaku untuk semua rover). Kalibrasi di HP ini tidak dipakai, tapi bisa dihitung untuk memeriksa.", 13, BLUE, false);
+        text("Pasangkan titik ikat yang koordinat lokalnya diketahui dengan titik yang sudah Anda ukur di titik itu (menu Ukur Titik). 1 titik = geser saja; 2 titik atau lebih = geser + rotasi + skala. Tinggi ikut dikalibrasi bila Z diisi.", 13, MUTED, false);
+
+        final JSONObject cal = eng.phoneCal();
+        final JSONArray pairs = cal.optJSONArray("pairs") == null ? new JSONArray() : cal.optJSONArray("pairs");
+
+        section("Tambah pasangan");
+        final List<JSONObject> dps = eng.designPoints();
+        List<String> known = new ArrayList<>();
+        known.add("(ketik koordinat)");
+        for (JSONObject d : dps) known.add(d.optString("name"));
+        text("Titik ikat (koordinat lokal)", 12, MUTED, false);
+        Spinner ks = new Spinner(this);
+        ks.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, known));
+        content.addView(ks);
+        LinearLayout kr = row();
+        EditText kn = inlineEdit(kr, "N", "", NUM, 1);
+        EditText ke = inlineEdit(kr, " E", "", NUM, 1);
+        EditText kz = inlineEdit(kr, " Z", "", NUM, 0.8f);
+        EditText kname = edit("Nama titik ikat", "", TXT);
+        ks.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> av, View v, int i, long id) {
+                if (i == 0) return;
+                JSONObject d = dps.get(i - 1);
+                kname.setText(d.optString("name"));
+                kn.setText(String.format(Locale.US, "%.4f", d.optDouble("n")));
+                ke.setText(String.format(Locale.US, "%.4f", d.optDouble("e")));
+                kz.setText(d.isNull("z") || !d.has("z") ? "" : String.format(Locale.US, "%.4f", d.optDouble("z")));
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> av) {}
+        });
+        JSONArray lp = eng.localPoints();
+        List<String> meas = new ArrayList<>();
+        for (int i = lp.length() - 1; i >= 0; i--) meas.add(lp.optJSONObject(i).optString("name"));
+        text("Titik ukur GNSS di titik ikat itu", 12, MUTED, false);
+        Spinner ms = new Spinner(this);
+        ms.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, meas));
+        content.addView(ms);
+        LinearLayout ur = row();
+        CheckBox useH = new CheckBox(this); useH.setText("Pakai horizontal"); useH.setChecked(true); useH.setTextColor(INK);
+        CheckBox useV = new CheckBox(this); useV.setText("Pakai tinggi"); useV.setChecked(true); useV.setTextColor(INK);
+        ur.addView(useH, new LinearLayout.LayoutParams(0, -2, 1)); ur.addView(useV, new LinearLayout.LayoutParams(0, -2, 1));
+        button("Tambah pasangan", BLUE, v -> {
+            if (ms.getSelectedItemPosition() < 0 || meas.isEmpty()) { toast("Belum ada titik ukur di HP"); return; }
+            double n = num(kn, Double.NaN), e = num(ke, Double.NaN), z = num(kz, Double.NaN);
+            if (Double.isNaN(n) || Double.isNaN(e)) { toast("Isi N dan E titik ikat"); return; }
+            try {
+                JSONObject q = new JSONObject();
+                q.put("known", kname.getText().toString().trim().isEmpty() ? "TI" + (pairs.length() + 1) : kname.getText().toString().trim());
+                q.put("N", n).put("E", e).put("Z", Double.isNaN(z) ? JSONObject.NULL : (Object) z);
+                q.put("measured", meas.get(ms.getSelectedItemPosition()));
+                q.put("use_h", useH.isChecked()).put("use_v", useV.isChecked());
+                pairs.put(q);
+                cal.put("pairs", pairs);
+                eng.computePhoneCal(cal);
+                eng.savePhoneCal(cal);
+            } catch (Exception x) { toast(x.getMessage()); }
+            render();
+        });
+
+        section("Pasangan titik (ketuk untuk ubah)");
+        if (pairs.length() == 0) text("Belum ada.", 14, MUTED, false);
+        for (int i = 0; i < pairs.length(); i++) {
+            final int k = i;
+            JSONObject q = pairs.optJSONObject(i);
+            String rh = q.has("rn") ? String.format(Locale.US, "dN %+.3f  dE %+.3f", q.optDouble("rn"), q.optDouble("re")) : (q.optBoolean("use_h", true) ? "" : "H tidak dipakai");
+            String rv = q.has("rz") ? String.format(Locale.US, "  dZ %+.3f", q.optDouble("rz")) : "";
+            double worst = Math.max(Math.hypot(q.optDouble("rn", 0), q.optDouble("re", 0)), Math.abs(q.optDouble("rz", 0)));
+            TextView t = text(String.format(Locale.US, "%s ← %s   [%s%s]\n%s%s", q.optString("known"), q.optString("measured"),
+                    q.optBoolean("use_h", true) ? "H" : "-", q.optBoolean("use_v", true) ? "V" : "-", rh, rv), 14,
+                    worst <= 0.03 ? INK : worst <= 0.06 ? ORANGE : RED, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setPadding(0, dp(8), 0, dp(8));
+            t.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(q.optString("known") + " ← " + q.optString("measured"))
+                    .setItems(new String[]{q.optBoolean("use_h", true) ? "Jangan pakai horizontal" : "Pakai horizontal",
+                            q.optBoolean("use_v", true) ? "Jangan pakai tinggi" : "Pakai tinggi", "Hapus pasangan"}, (d, w) -> {
+                        try {
+                            if (w == 0) q.put("use_h", !q.optBoolean("use_h", true));
+                            else if (w == 1) q.put("use_v", !q.optBoolean("use_v", true));
+                            else pairs.remove(k);
+                            cal.put("pairs", pairs);
+                            if (pairs.length() > 0) eng.computePhoneCal(cal); else cal.remove("params");
+                            eng.savePhoneCal(cal);
+                        } catch (Exception x) { toast(x.getMessage()); }
+                        render();
+                    }).show());
+        }
+        CheckBox fix = check("Skala tetap 1 (hanya geser + rotasi)", cal.optBoolean("fix_scale", false));
+        fix.setOnCheckedChangeListener((b, c) -> {
+            try { cal.put("fix_scale", c); if (pairs.length() > 0) eng.computePhoneCal(cal); eng.savePhoneCal(cal); } catch (Exception ignored) {}
+            render();
+        });
+        JSONObject prm = cal.optJSONObject("params");
+        if (prm != null) {
+            section("Hasil");
+            JSONObject h = prm.optJSONObject("horizontal");
+            if (h != null) text(String.format(Locale.US, "Horizontal: %d titik · skala %+.1f ppm · rotasi %+.5f° · rms %.3f m\nGeser N %+.3f  E %+.3f (di pusat titik ikat)",
+                    h.optInt("count"), h.optDouble("scale_ppm"), h.optDouble("rot_deg"), h.optDouble("rms"),
+                    h.optDouble("N0") - h.optDouble("n0"), h.optDouble("E0") - h.optDouble("e0")), 14, INK, false);
+            JSONObject vv = prm.optJSONObject("vertical");
+            if (vv != null) text(String.format(Locale.US, "Tinggi: geser %+.3f m · kemiringan U %.1f ppm, T %.1f ppm · %d titik · rms %.3f m",
+                    vv.optDouble("dh"), vv.optDouble("north_ppm"), vv.optDouble("east_ppm"), vv.optInt("count"), vv.optDouble("rms")), 14, INK, false);
+        }
+        boolean on = cal.optBoolean("on");
+        text(on ? "Status: DIPAKAI di HP ini" : "Status: belum dipakai", 15, on ? GREEN : MUTED, true);
+        button(on ? "Hitung ulang & pakai" : "Pakai kalibrasi di HP ini", GREEN, v -> {
+            String err = eng.computePhoneCal(cal);
+            if (err != null) { toast(err); return; }
+            try { cal.put("on", true); } catch (Exception ignored) {}
+            eng.savePhoneCal(cal);
+            toast("Kalibrasi dipakai untuk titik berikutnya dan stakeout");
+            render();
+        });
+        if (on) button("Matikan kalibrasi", RED, v -> {
+            try { cal.put("on", false); } catch (Exception ignored) {}
+            eng.savePhoneCal(cal);
+            render();
+        });
+        text("Titik yang sudah diukur tidak berubah; koordinat GNSS mentahnya tetap tersimpan sehingga drafter bisa menghitung ulang.", 12.5f, MUTED, false);
     }
 
     private void stake(boolean lineMode) {

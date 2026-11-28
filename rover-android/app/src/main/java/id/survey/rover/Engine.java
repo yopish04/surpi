@@ -25,6 +25,7 @@ import java.util.UUID;
 import id.survey.rover.core.Averager;
 import id.survey.rover.core.Geo;
 import id.survey.rover.core.Geoid;
+import id.survey.rover.core.Helmert2D;
 import id.survey.rover.core.Nmea;
 import id.survey.rover.core.NtripClient;
 import id.survey.rover.core.VerticalFit;
@@ -64,6 +65,11 @@ public final class Engine {
         public String pointPrefix = "P";
         public int nextIndex = 1;
         public Averager.Limits lim = new Averager.Limits();
+        public int geomType = 0;             // survey page: 0 point, 1 line, 2 polygon
+        public String feature = "";          // current line / polygon name
+        public int featureSeq = 1;
+        public int autoMode = 1;             // auto record: 1 every X metres, 2 every X seconds
+        public double autoValue = 2.0;
     }
 
     public static final int H_ELLIPSOID = 0, H_RECEIVER = 1, H_GEOID = 2;
@@ -153,6 +159,11 @@ public final class Engine {
         s.lim.maxAge = pf("maxAge", 10f);
         s.lim.requireGst = prefs.getBoolean("requireGst", false);
         s.lim.epochs = prefs.getInt("epochs", 5);
+        s.geomType = prefs.getInt("geomType", 0);
+        s.feature = prefs.getString("feature", "");
+        s.featureSeq = prefs.getInt("featureSeq", 1);
+        s.autoMode = prefs.getInt("autoMode", 1);
+        s.autoValue = pf("autoValue", 2f);
     }
 
     public synchronized void save() {
@@ -167,6 +178,8 @@ public final class Engine {
                 .putBoolean("fixedOnly", s.lim.fixedOnly).putFloat("maxHrms", (float) s.lim.maxHrms).putFloat("maxVrms", (float) s.lim.maxVrms)
                 .putFloat("maxPdop", (float) s.lim.maxPdop).putInt("minSats", s.lim.minSats).putFloat("maxAge", (float) s.lim.maxAge)
                 .putBoolean("requireGst", s.lim.requireGst).putInt("epochs", s.lim.epochs)
+                .putInt("geomType", s.geomType).putString("feature", s.feature).putInt("featureSeq", s.featureSeq)
+                .putInt("autoMode", s.autoMode).putFloat("autoValue", (float) s.autoValue)
                 .apply();
     }
 
@@ -276,7 +289,8 @@ public final class Engine {
         public String fileId = "";    // server file id when the job names a file
         public int interp;
         public boolean fromJob;
-        public VerticalFit vertical;  // benchmark fit of the job, or null
+        public VerticalFit vertical;  // benchmark fit of the job (or of this phone's calibration), or null
+        public boolean verticalFromPhone;
     }
 
     public static final class Height {
@@ -311,6 +325,17 @@ public final class Engine {
                 c.vertical = f;
             }
         } catch (Exception ignored) {}
+        if (c.vertical == null) {
+            JSONObject pc = phoneCal();
+            JSONObject v = pc.optBoolean("on") && pc.optJSONObject("params") != null ? pc.optJSONObject("params").optJSONObject("vertical") : null;
+            if (v != null) {
+                VerticalFit f = new VerticalFit();
+                f.dh = v.optDouble("dh", 0); f.northPpm = v.optDouble("north_ppm", 0); f.eastPpm = v.optDouble("east_ppm", 0);
+                f.n0 = v.optDouble("n0", 0); f.e0 = v.optDouble("e0", 0); f.count = v.optInt("count", 0); f.rms = v.optDouble("rms", Double.NaN);
+                c.vertical = f;
+                c.verticalFromPhone = true;
+            }
+        }
         return c;
     }
 
@@ -412,7 +437,7 @@ public final class Engine {
             }
         }
         if (c.vertical != null) {
-            sb.append(String.format(Locale.US, "\nKalibrasi BM pekerjaan: %+.3f m, U %.1f ppm, T %.1f ppm (%d BM, rms %.3f m)",
+            sb.append(String.format(Locale.US, c.verticalFromPhone ? "\nKalibrasi tinggi HP: %+.3f m, U %.1f ppm, T %.1f ppm (%d titik, rms %.3f m)" : "\nKalibrasi BM pekerjaan: %+.3f m, U %.1f ppm, T %.1f ppm (%d BM, rms %.3f m)",
                     c.vertical.dh, c.vertical.northPpm, c.vertical.eastPpm, c.vertical.count, c.vertical.rms));
         }
         return sb.toString();
@@ -431,7 +456,8 @@ public final class Engine {
         Nmea.Fix f = nmea.snapshot();
         if (Double.isNaN(f.lat) || f.quality == 0) return null;
         double[] ne = Geo.toGrid(proj(), f.lat, f.lon);
-        return new double[]{ne[0], ne[1], height(f.lat, f.lon, f.ellH(), f.alt, ne[0], ne[1]).z};
+        double[] l = localize(ne[0], ne[1]);
+        return new double[]{l[0], l[1], height(f.lat, f.lon, f.ellH(), f.alt, ne[0], ne[1]).z, ne[0], ne[1]};
     }
 
     public boolean positionFresh() {
@@ -443,17 +469,217 @@ public final class Engine {
     public String recordState() { return recordState; }
     public synchronized boolean recording() { return averager != null; }
 
+    // ---------- horizontal local calibration ----------
+    /** Calibration in force: the job's (from the drafter) first, else this phone's when switched on; null = none. */
+    public Helmert2D horizontal() {
+        try {
+            JSONObject o = new JSONObject(s.jobCoord == null || s.jobCoord.isEmpty() ? "{}" : s.jobCoord);
+            JSONObject h = o.optJSONObject("horizontal");
+            if (h != null) return helmertFrom(h);
+        } catch (Exception ignored) {}
+        JSONObject pc = phoneCal();
+        if (pc.optBoolean("on") && pc.optJSONObject("params") != null && pc.optJSONObject("params").optJSONObject("horizontal") != null)
+            return helmertFrom(pc.optJSONObject("params").optJSONObject("horizontal"));
+        return null;
+    }
+
+    public boolean horizontalFromJob() {
+        try { return new JSONObject(s.jobCoord == null || s.jobCoord.isEmpty() ? "{}" : s.jobCoord).optJSONObject("horizontal") != null; }
+        catch (Exception e) { return false; }
+    }
+
+    static Helmert2D helmertFrom(JSONObject h) {
+        Helmert2D t = new Helmert2D();
+        t.n0 = h.optDouble("n0", 0); t.e0 = h.optDouble("e0", 0);
+        t.bigN0 = h.optDouble("N0", t.n0); t.bigE0 = h.optDouble("E0", t.e0);
+        t.a = h.optDouble("a", 1); t.b = h.optDouble("b", 0);
+        t.count = h.optInt("count", 0); t.rms = h.optDouble("rms", Double.NaN);
+        return t;
+    }
+
+    static JSONObject helmertJson(Helmert2D t) throws JSONException {
+        return new JSONObject().put("n0", t.n0).put("e0", t.e0).put("N0", t.bigN0).put("E0", t.bigE0).put("a", t.a).put("b", t.b)
+                .put("count", t.count).put("rms", t.rms).put("scale_ppm", t.scalePpm()).put("rot_deg", t.rotationDeg());
+    }
+
+    public double[] localize(double n, double e) {
+        Helmert2D h = horizontal();
+        return h == null ? new double[]{n, e} : h.apply(n, e);
+    }
+
+    private File calFile() { return file("cal_" + (s.jobId.isEmpty() ? "nojob" : s.jobId) + ".json"); }
+
+    /** This phone's calibration of the current job: {"pairs":[...], "fix_scale":bool, "on":bool, "params":{...}}. */
+    private String calText = null, calKey = null;
+
+    public synchronized JSONObject phoneCal() {
+        String key = s.jobId;
+        if (calText == null || !key.equals(calKey)) {
+            calKey = key;
+            calText = "{}";
+            try {
+                File f = calFile();
+                if (f.exists()) calText = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            } catch (Exception ignored) {}
+        }
+        try { return new JSONObject(calText); } catch (JSONException e) { return new JSONObject(); }
+    }
+
+    public synchronized void savePhoneCal(JSONObject c) {
+        calText = c.toString(); calKey = s.jobId;
+        try (FileOutputStream o = new FileOutputStream(calFile())) { o.write(calText.getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
+    }
+
+    /** One line describing the horizontal calibration in force. */
+    public String horizontalStatus() {
+        Helmert2D h = horizontal();
+        if (h == null) return "Kalibrasi lokal: tidak dipakai (koordinat grid langsung)";
+        return String.format(Locale.US, "Kalibrasi lokal %s: %d titik, skala %+.1f ppm, rotasi %+.5f°, rms %.3f m",
+                horizontalFromJob() ? "dari drafter" : "HP ini", h.count, h.scalePpm(), h.rotationDeg(), h.rms);
+    }
+
+    private synchronized JSONObject localPoint(String name) {
+        JSONArray a = localPoints();
+        for (int i = a.length() - 1; i >= 0; i--) if (name.equals(a.optJSONObject(i).optString("name"))) return a.optJSONObject(i);
+        return null;
+    }
+
+    /**
+     * Compute the calibration from the pairs (known local point ↔ point measured on this phone).
+     * Pair: {"measured":"P5","known":"BM1","N":..,"E":..,"Z":.. or null,"use_h":true,"use_v":true}.
+     * Fills each pair's residuals (rn, re, rz) and "params"; returns a problem text or null.
+     */
+    public synchronized String computePhoneCal(JSONObject cal) {
+        JSONArray pairs = cal.optJSONArray("pairs");
+        if (pairs == null || pairs.length() == 0) return "Belum ada pasangan titik";
+        List<double[]> hv = new ArrayList<>(), vv = new ArrayList<>();
+        List<JSONObject> hp = new ArrayList<>(), vp = new ArrayList<>();
+        for (int i = 0; i < pairs.length(); i++) {
+            JSONObject q = pairs.optJSONObject(i);
+            q.remove("rn"); q.remove("re"); q.remove("rz");
+            JSONObject m = localPoint(q.optString("measured"));
+            if (m == null) return "Titik ukur " + q.optString("measured") + " tidak ada di HP";
+            double rn = m.has("n_raw") && !m.isNull("n_raw") ? m.optDouble("n_raw") : m.optDouble("n");
+            double re = m.has("e_raw") && !m.isNull("e_raw") ? m.optDouble("e_raw") : m.optDouble("e");
+            double zr = m.has("z_raw") && !m.isNull("z_raw") ? m.optDouble("z_raw") : m.optDouble("z");
+            if (q.optBoolean("use_h", true)) { hv.add(new double[]{rn, re, q.optDouble("N"), q.optDouble("E")}); hp.add(q); }
+            if (q.optBoolean("use_v", true) && q.has("Z") && !q.isNull("Z") && !Double.isNaN(zr)) {
+                vv.add(new double[]{rn, re, zr, q.optDouble("Z")}); vp.add(q);
+            }
+        }
+        JSONObject params = new JSONObject();
+        try {
+            if (!hv.isEmpty()) {
+                int k = hv.size();
+                double[] n = new double[k], e = new double[k], bn = new double[k], be = new double[k];
+                for (int i = 0; i < k; i++) { n[i] = hv.get(i)[0]; e[i] = hv.get(i)[1]; bn[i] = hv.get(i)[2]; be[i] = hv.get(i)[3]; }
+                Helmert2D h = Helmert2D.fit(n, e, bn, be, cal.optBoolean("fix_scale", false));
+                params.put("horizontal", helmertJson(h));
+                for (int i = 0; i < k; i++) hp.get(i).put("rn", h.resN[i]).put("re", h.resE[i]);
+            }
+            if (!vv.isEmpty()) {
+                int k = vv.size();
+                double[] n = new double[k], e = new double[k], hm = new double[k], hk = new double[k];
+                for (int i = 0; i < k; i++) { n[i] = vv.get(i)[0]; e[i] = vv.get(i)[1]; hm[i] = vv.get(i)[2]; hk[i] = vv.get(i)[3]; }
+                VerticalFit f = VerticalFit.fit(n, e, hm, hk);
+                params.put("vertical", new JSONObject().put("dh", f.dh).put("north_ppm", f.northPpm).put("east_ppm", f.eastPpm)
+                        .put("n0", f.n0).put("e0", f.e0).put("count", f.count).put("rms", f.rms));
+                for (int i = 0; i < k; i++) vp.get(i).put("rz", f.residuals[i]);
+            }
+            cal.put("params", params);
+        } catch (JSONException e) { return e.getMessage(); }
+        return null;
+    }
+
+    /** A line or polygon measured on this phone, vertices in recording order. */
+    public static final class Feature {
+        public String name, geom;
+        public final List<double[]> v = new ArrayList<>();
+        public double[][] arr() { return v.toArray(new double[0][]); }
+    }
+
+    public static List<Feature> features(JSONArray pts) {
+        List<Feature> out = new ArrayList<>();
+        java.util.Map<String, Feature> by = new java.util.HashMap<>();
+        for (int i = 0; i < pts.length(); i++) {
+            JSONObject p = pts.optJSONObject(i);
+            String g = p.optString("geom", "point");
+            if (!g.equals("line") && !g.equals("polygon")) continue;
+            String key = g + "|" + p.optString("feature");
+            Feature f = by.get(key);
+            if (f == null) { f = new Feature(); f.name = p.optString("feature"); f.geom = g; by.put(key, f); out.add(f); }
+            f.v.add(new double[]{p.optDouble("n"), p.optDouble("e")});
+        }
+        return out;
+    }
+
     public synchronized String nextName() { return s.pointPrefix + s.nextIndex; }
 
     public synchronized void startRecord(String name, String code, String kind, String target, RecordDone cb) {
-        averager = new Averager(s.lim);
+        startRecord(name, code, kind, target, "point", "", 0, cb);
+    }
+
+    /** epochs &gt; 0 overrides the number of epochs of the recording limits (auto recording uses 1). */
+    public synchronized void startRecord(String name, String code, String kind, String target, String geom, String feature, int epochs, RecordDone cb) {
+        Averager.Limits l = s.lim;
+        if (epochs > 0) {
+            l = new Averager.Limits();
+            l.fixedOnly = s.lim.fixedOnly; l.maxHrms = s.lim.maxHrms; l.maxVrms = s.lim.maxVrms; l.maxPdop = s.lim.maxPdop;
+            l.minSats = s.lim.minSats; l.maxAge = s.lim.maxAge; l.requireGst = s.lim.requireGst; l.epochs = epochs;
+        }
+        averager = new Averager(l);
+        recordEpochs = l.epochs;
         recordMeta = new JSONObject();
         try {
-            recordMeta.put("name", name).put("code", code).put("kind", kind);
+            recordMeta.put("name", name).put("code", code).put("kind", kind)
+                    .put("geom", geom == null || geom.isEmpty() ? "point" : geom).put("feature", feature == null ? "" : feature);
             if (target != null) recordMeta.put("target_name", target);
         } catch (JSONException ignored) {}
         recordCallback = cb;
-        recordState = "Menunggu epoch 1/" + s.lim.epochs;
+        recordState = "Menunggu epoch 1/" + l.epochs;
+    }
+
+    // ---------- automatic recording (continuous topo / line survey) ----------
+    private JSONObject auto;            // {code, geom, feature} while auto recording is on
+    private RecordDone autoCb;
+    private double autoLastN = Double.NaN, autoLastE = Double.NaN;
+    private long autoLastMs = 0;
+    private int recordEpochs = 1;
+
+    /** Record a point (1 epoch, recording limits apply) every s.autoValue metres or seconds. */
+    public synchronized void startAuto(String code, String geom, String feature, RecordDone cb) {
+        auto = new JSONObject();
+        try { auto.put("code", code).put("geom", geom).put("feature", feature); } catch (JSONException ignored) {}
+        autoCb = cb;
+        autoLastN = Double.NaN; autoLastE = Double.NaN; autoLastMs = 0;
+        recordState = "Otomatis: menunggu posisi";
+    }
+
+    public synchronized void stopAuto() { auto = null; averager = null; recordState = "Otomatis berhenti"; }
+    public synchronized boolean autoOn() { return auto != null; }
+
+    private String freeName() {
+        String n = nextName();
+        while (nameExists(n)) { s.nextIndex++; n = nextName(); }
+        return n;
+    }
+
+    /** Called with the lock held, before the epoch goes to the averager. */
+    private void autoTrigger(Nmea.Fix f) {
+        if (auto == null || averager != null || Double.isNaN(f.lat)) return;
+        double[] ne = Geo.toGrid(proj(), f.lat, f.lon);
+        double[] l = localize(ne[0], ne[1]);
+        long now = System.currentTimeMillis();
+        boolean go = autoLastMs == 0
+                || (s.autoMode == 1 && Math.hypot(l[0] - autoLastN, l[1] - autoLastE) >= s.autoValue)
+                || (s.autoMode == 2 && now - autoLastMs >= s.autoValue * 1000);
+        if (!go) {
+            recordState = s.autoMode == 1
+                    ? String.format(Locale.US, "Otomatis: %.1f / %.1f m", Double.isNaN(autoLastN) ? 0 : Math.hypot(l[0] - autoLastN, l[1] - autoLastE), s.autoValue)
+                    : String.format(Locale.US, "Otomatis: %.0f / %.0f s", (now - autoLastMs) / 1000.0, s.autoValue);
+            return;
+        }
+        startRecord(freeName(), auto.optString("code"), "survey", null, auto.optString("geom"), auto.optString("feature"), 1, autoCb);
     }
 
     public synchronized void cancelRecord() {
@@ -465,18 +691,22 @@ public final class Engine {
         JSONObject done = null;
         RecordDone cb = null;
         synchronized (this) {
+            autoTrigger(f);
             if (averager == null) return;
             boolean okEpoch = averager.add(f, System.currentTimeMillis());
             if (!okEpoch) {
                 recordState = "Menunggu: " + averager.lastReason();
                 return;
             }
-            recordState = "Epoch " + averager.count() + "/" + s.lim.epochs;
+            recordState = "Epoch " + averager.count() + "/" + recordEpochs;
             if (!averager.done()) return;
             done = buildPoint(averager.result());
             averager = null;
             cb = recordCallback;
-            recordState = "Tersimpan";
+            recordState = "Tersimpan " + done.optString("name");
+            if (auto != null) {
+                autoLastN = done.optDouble("n"); autoLastE = done.optDouble("e"); autoLastMs = System.currentTimeMillis();
+            }
         }
         storePoint(done);
         if (cb != null) cb.done(done, null);
@@ -494,13 +724,16 @@ public final class Engine {
     private JSONObject buildPoint(Averager.Result r) {
         JSONObject p = new JSONObject();
         try {
-            double[] ne = Geo.toGrid(proj(), r.lat, r.lon);
-            Height hh = height(r.lat, r.lon, r.h, r.alt, ne[0], ne[1]);
+            double[] raw = Geo.toGrid(proj(), r.lat, r.lon);
+            Height hh = height(r.lat, r.lon, r.h, r.alt, raw[0], raw[1]);
+            double[] ne = localize(raw[0], raw[1]);
             double z = hh.z;
             p.put("uid", UUID.randomUUID().toString());
             p.put("name", recordMeta.optString("name"));
             p.put("code", recordMeta.optString("code"));
             p.put("kind", recordMeta.optString("kind", "survey"));
+            p.put("geom", recordMeta.optString("geom", "point")).put("feature", recordMeta.optString("feature", ""));
+            p.put("n_raw", raw[0]).put("e_raw", raw[1]);
             p.put("n", ne[0]).put("e", ne[1]).put("z", z).put("z_raw", hh.zRaw).put("geoid_n", num(hh.geoidN)).put("height_src", hh.src);
             p.put("lat", r.lat).put("lon", r.lon).put("h", r.h - s.antHeight - s.antPco);
             p.put("ant_height", s.antHeight);
@@ -563,6 +796,12 @@ public final class Engine {
     public synchronized List<JSONObject> designPoints() { return new ArrayList<>(design); }
     public synchronized List<JSONObject> designLines() { return new ArrayList<>(lines); }
     public synchronized List<JSONObject> files() { return new ArrayList<>(files); }
+
+    /** Screenshot mode only (debug builds): example points when this phone has none for the current job. */
+    synchronized void demoSeed(JSONArray pts) {
+        File f = file("points_" + (s.jobId.isEmpty() ? "nojob" : s.jobId) + ".json");
+        if (readArray(f).length() == 0) writeArray(f, pts);
+    }
 
     /** Training / screenshot mode only (debug builds): design data kept in memory, never saved or uploaded. */
     public synchronized void demoDesign(List<JSONObject> d, List<JSONObject> l) {
@@ -675,11 +914,12 @@ public final class Engine {
         if (s.jobId.isEmpty() || s.token.isEmpty()) return;
         Nmea.Fix f = nmea.snapshot();
         if (Double.isNaN(f.lat) || System.currentTimeMillis() - f.ggaAtMs > 10000) return;
-        double[] ne = Geo.toGrid(proj(), f.lat, f.lon);
+        double[] raw = Geo.toGrid(proj(), f.lat, f.lon);
+        double[] ne = localize(raw[0], raw[1]);
         JSONObject st = new JSONObject();
         try {
             st.put("lat", f.lat).put("lon", f.lon).put("h", f.ellH()).put("n", ne[0]).put("e", ne[1])
-              .put("z", height(f.lat, f.lon, f.ellH(), f.alt, ne[0], ne[1]).z).put("solution", f.quality).put("sats", f.satsUsed)
+              .put("z", height(f.lat, f.lon, f.ellH(), f.alt, raw[0], raw[1]).z).put("solution", f.quality).put("sats", f.satsUsed)
               .put("ant_height", s.antHeight).put("battery", battery())
               .put("receiver", s.btName + " / " + Build.MODEL);
             if (!Double.isNaN(f.hrms)) st.put("hrms", f.hrms);
@@ -725,11 +965,11 @@ public final class Engine {
 
     /** CSV of the job's local points (for sharing / backup). */
     public String csv() {
-        StringBuilder sb = new StringBuilder("Nama,Kode,Northing,Easting,Elevasi,Lintang,Bujur,TinggiElipsoid,TinggiAntena,Solusi,HRMS,VRMS,PDOP,Sat,Epoch,Jenis,Target,dN,dE,dZ,Waktu,Sinkron\n");
+        StringBuilder sb = new StringBuilder("Nama,Kode,Northing,Easting,Elevasi,Lintang,Bujur,TinggiElipsoid,TinggiAntena,Solusi,HRMS,VRMS,PDOP,Sat,Epoch,Jenis,Target,dN,dE,dZ,Waktu,Sinkron,Geometri,Fitur\n");
         JSONArray a = localPoints();
         for (int i = 0; i < a.length(); i++) {
             JSONObject p = a.optJSONObject(i);
-            sb.append(String.format(Locale.US, "%s,%s,%.4f,%.4f,%.4f,%.9f,%.9f,%.4f,%.3f,%s,%.3f,%.3f,%.1f,%d,%d,%s,%s,%s,%s,%s,%s,%s\n",
+            sb.append(String.format(Locale.US, "%s,%s,%.4f,%.4f,%.4f,%.9f,%.9f,%.4f,%.3f,%s,%.3f,%.3f,%.1f,%d,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
                     p.optString("name"), p.optString("code"), p.optDouble("n"), p.optDouble("e"), p.optDouble("z"),
                     p.optDouble("lat"), p.optDouble("lon"), p.optDouble("h"), p.optDouble("ant_height"),
                     Nmea.qualityLabel(p.optInt("solution")), p.optDouble("hrms"), p.optDouble("vrms"), p.optDouble("pdop"),
@@ -737,7 +977,8 @@ public final class Engine {
                     p.has("dn") && !p.isNull("dn") ? String.format(Locale.US, "%.3f", p.optDouble("dn")) : "",
                     p.has("de") ? String.format(Locale.US, "%.3f", p.optDouble("de")) : "",
                     p.has("dz") ? String.format(Locale.US, "%.3f", p.optDouble("dz")) : "",
-                    p.optString("measured_at"), p.optBoolean("synced") ? "ya" : "belum"));
+                    p.optString("measured_at"), p.optBoolean("synced") ? "ya" : "belum",
+                    p.optString("geom", "point"), p.optString("feature", "")));
         }
         return sb.toString();
     }

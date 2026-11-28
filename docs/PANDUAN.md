@@ -54,6 +54,20 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
    → **Rekam hasil stakeout**. Mode garis menampilkan STA dan offset Kanan/Kiri.
 6. Tanpa sinyal pun titik aman: disimpan di HP dan diunggah otomatis saat internet kembali
    (status "n titik menunggu upload"). Titik yang sama tidak akan masuk dua kali.
+7. **Ukur garis / poligon**: di *Ukur Titik* pilih **Garis** atau **Poligon**, beri nama (mis. G1, PL1),
+   lalu rekam titik-titiknya berurutan. Peta menyambung titik-titiknya dan menampilkan panjang / keliling
+   dan luas. Tombol **Baru** memulai garis berikutnya.
+8. **Rekam otomatis**: centang **Otomatis tiap** → isi angka → pilih *meter* atau *detik* → **MULAI OTOMATIS**.
+   Tiap titik memakai 1 epoch, dan syarat rekam (Fixed, HRMS, dll.) tetap berlaku. **BERHENTI** untuk selesai.
+9. **Kalibrasi lokal** (proyek dengan koordinat lokal): ukur titik ikat dulu, lalu buka *Proyek → Kalibrasi Lokal*
+   → pilih titik ikat (dari titik desain atau ketik N/E/Z) dan titik ukurnya → **Tambah pasangan** → **Pakai kalibrasi**.
+   1 titik = geser saja; 2 titik atau lebih = geser + rotasi + skala (4 parameter). Bila Z diisi, tinggi ikut
+   dikalibrasi. Residu tiap titik ditampilkan (hitam ≤ 3 cm, oranye ≤ 6 cm, merah lebih).
+
+**Kalibrasi lokal untuk semua rover**: drafter mengisinya di *Pekerjaan → Kalibrasi lokal horizontal*
+(nama titik ikat yang diukur rover + N/E lokal, atau kosongkan bila titik ikat sudah jadi titik desain)
+→ **Hitung kalibrasi** → **Simpan pekerjaan**. Kalibrasi dari drafter selalu didahulukan daripada kalibrasi di HP.
+Setiap titik menyimpan juga koordinat GNSS mentahnya (sebelum kalibrasi), jadi kalibrasi bisa dihitung ulang kapan saja.
 
 ## 4. Pengaturan receiver (semua merek)
 
@@ -120,6 +134,5 @@ pekerjaan, mengirim desain, dan memantau rover live dari server.
 
 Belum dibuat (tahap berikutnya):
 - file INAGeoid2020 / EGM2008 sendiri (fiturnya sudah ada; filenya perlu Anda unduh dari BIG / NGA lalu diunggah);
-- lokalisasi horizontal (4/7 parameter) di rover;
 - koneksi USB/serial;
 - peta latar (citra satelit) di desktop.

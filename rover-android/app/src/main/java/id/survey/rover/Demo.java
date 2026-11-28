@@ -50,6 +50,36 @@ final class Demo {
             eng.demoDesign(pts, ls);
         } catch (Exception ignored) {}
         if (eng.s.jobName.isEmpty()) eng.s.jobName = "DEMO Jalan Lingkungan";
+        // measured example data: a road edge line, a building polygon and three control points
+        try {
+            JSONArray mp = new JSONArray();
+            double sn = -0.118, se = 0.084;                       // GNSS grid vs local grid, before calibration
+            double[][] edge = {{-2, -6}, {-2.05, 4}, {-1.98, 14}, {-2.02, 24}, {-2.0, 34}};
+            double[][] bld = {{3, -12}, {3, -5}, {9, -5}, {9, -9}, {6.5, -12}};
+            int k = 1;
+            for (double[] q : edge) mp.put(demoPt("T" + k++, "tepi jalan", g0[0] + q[0] + sn, g0[1] + q[1] + se, 12.10 + 0.002 * k, "line", "G1"));
+            for (double[] q : bld) mp.put(demoPt("T" + k++, "bangunan", g0[0] + q[0] + sn, g0[1] + q[1] + se, 12.40, "polygon", "PL1"));
+            int[] cp = {0, 2, 5};
+            double[][] noise = {{0.004, -0.003}, {-0.002, 0.005}, {-0.003, -0.002}};
+            for (int i = 0; i < cp.length; i++) {
+                double[] o = off[cp[i]];
+                mp.put(demoPt("CP" + (i + 1), "titik ikat", g0[0] + o[0] + sn + noise[i][0], g0[1] + o[1] + se + noise[i][1], 12.150 + 0.01 * cp[i] - 0.21 + 0.004 * i, "point", ""));
+            }
+            eng.demoSeed(mp);
+            JSONObject cal = eng.phoneCal();
+            if (cal.optJSONArray("pairs") == null) {
+                JSONArray pairs = new JSONArray();
+                for (int i = 0; i < cp.length; i++) {
+                    JSONObject d = pts.get(cp[i]);
+                    pairs.put(new JSONObject().put("known", d.optString("name")).put("N", d.optDouble("n")).put("E", d.optDouble("e"))
+                            .put("Z", d.optDouble("z")).put("measured", "CP" + (i + 1)).put("use_h", true).put("use_v", true));
+                }
+                cal.put("pairs", pairs);
+                eng.computePhoneCal(cal);
+                cal.put("on", true);
+                eng.savePhoneCal(cal);
+            }
+        } catch (Exception ignored) {}
         final double[] target = Geo.toGeo(p, g0[0] + 12, g0[1] + 20);   // walk towards PT-05
         thread = new Thread(() -> {
             double lat = lat0 - 0.00006, lon = lon0 + 0.00003;
@@ -74,6 +104,13 @@ final class Demo {
         }, "demo-receiver");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static JSONObject demoPt(String name, String code, double n, double e, double z, String geom, String feature) throws org.json.JSONException {
+        return new JSONObject().put("uid", "demo-" + name).put("name", name).put("code", code).put("kind", "survey")
+                .put("n", n).put("e", e).put("z", z).put("n_raw", n).put("e_raw", e).put("z_raw", z)
+                .put("geom", geom).put("feature", feature).put("solution", 4).put("epochs", 5).put("hrms", 0.009).put("vrms", 0.014)
+                .put("synced", true);
     }
 
     private static String utc() {

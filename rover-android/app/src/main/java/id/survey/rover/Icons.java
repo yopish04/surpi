@@ -20,7 +20,7 @@ public final class Icons {
 
     public enum G {
         RECEIVER, NTRIP, FOLDER, POINTS, EXPORT, FILE, KEY, GEAR, PIN, STAKE, LINE, CHECKLIST,
-        GEOID, ANTENNA, INVERSE, CONVERT, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
+        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
     }
 
     public static final int[] BLUE = {0xFF4CC8FF, 0xFF1E96EE};
@@ -164,6 +164,17 @@ public final class Icons {
                     c.drawCircle(x(16), y(80), d(10), solid); c.drawCircle(x(84), y(20), d(10), solid);
                     c.drawLine(x(26), y(72), x(72), y(30), line);
                     c.drawLine(x(16), y(20), x(16), y(50), line); c.drawLine(x(16), y(20), x(30), y(34), line);
+                    break;
+                case CALIB:   // control network: triangle with marks, arrow to the local grid
+                    c.drawLine(x(18), y(78), x(50), y(18), line); c.drawLine(x(50), y(18), x(82), y(78), line); c.drawLine(x(82), y(78), x(18), y(78), line);
+                    c.drawCircle(x(18), y(78), d(10), solid); c.drawCircle(x(50), y(18), d(10), solid); c.drawCircle(x(82), y(78), d(10), solid);
+                    c.drawLine(x(50), y(46), x(50), y(64), line); c.drawLine(x(41), y(55), x(59), y(55), line);
+                    break;
+                case POLYGON:
+                    c.drawLine(x(14), y(70), x(34), y(18), line); c.drawLine(x(34), y(18), x(86), y(30), line);
+                    c.drawLine(x(86), y(30), x(70), y(84), line); c.drawLine(x(70), y(84), x(14), y(70), line);
+                    c.drawCircle(x(14), y(70), d(8), solid); c.drawCircle(x(34), y(18), d(8), solid);
+                    c.drawCircle(x(86), y(30), d(8), solid); c.drawCircle(x(70), y(84), d(8), solid);
                     break;
                 case CONVERT:
                     c.drawLine(x(10), y(32), x(86), y(32), line); c.drawLine(x(70), y(16), x(86), y(32), line); c.drawLine(x(70), y(48), x(86), y(32), line);

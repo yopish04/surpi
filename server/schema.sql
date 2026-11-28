@@ -58,7 +58,10 @@ create table survey.points (
   created_at timestamptz not null default now(),
   z_raw double precision,                          -- height after the geoid, before the benchmark fit
   geoid_n double precision,
-  height_src text
+  height_src text,
+  geom text not null default 'point',              -- point | line | polygon
+  feature text not null default '',                -- name of the line / polygon the point belongs to
+  n_raw double precision, e_raw double precision   -- grid before the local (horizontal) calibration
 );
 create index on survey.points (job_id, created_at);
 
@@ -246,13 +249,15 @@ begin a := survey.auth(p_token, 'rover');
   if not exists (select 1 from survey.jobs where id = p_job) then raise exception 'Pekerjaan tidak ditemukan'; end if;
   for x in select * from jsonb_array_elements(p_points) loop
     insert into survey.points(job_id, client_uid, account_id, rover_name, name, code, n, e, z, lat, lon, h, ant_height,
-       solution, hrms, vrms, pdop, sats, epochs, kind, target_name, dn, de, dz, measured_at, z_raw, geoid_n, height_src)
+       solution, hrms, vrms, pdop, sats, epochs, kind, target_name, dn, de, dz, measured_at, z_raw, geoid_n, height_src,
+       geom, feature, n_raw, e_raw)
     values (p_job, x->>'uid', a.id, a.name, x->>'name', coalesce(x->>'code',''),
        (x->>'n')::float8, (x->>'e')::float8, (x->>'z')::float8, (x->>'lat')::float8, (x->>'lon')::float8, (x->>'h')::float8,
        (x->>'ant_height')::real, (x->>'solution')::int, (x->>'hrms')::real, (x->>'vrms')::real, (x->>'pdop')::real,
        (x->>'sats')::int, coalesce((x->>'epochs')::int,1), coalesce(x->>'kind','survey'), x->>'target_name',
        (x->>'dn')::float8, (x->>'de')::float8, (x->>'dz')::float8, coalesce((x->>'measured_at')::timestamptz, now()),
-       (x->>'z_raw')::float8, (x->>'geoid_n')::float8, x->>'height_src')
+       (x->>'z_raw')::float8, (x->>'geoid_n')::float8, x->>'height_src',
+       coalesce(x->>'geom','point'), coalesce(x->>'feature',''), (x->>'n_raw')::float8, (x->>'e_raw')::float8)
     on conflict (client_uid) do nothing;
     accepted := accepted || (x->>'uid');
   end loop;
@@ -267,6 +272,7 @@ begin perform survey.auth(p_token);
       'n',n,'e',e,'z',z,'lat',lat,'lon',lon,'h',h,'ant_height',ant_height,'solution',solution,'hrms',hrms,'vrms',vrms,
       'pdop',pdop,'sats',sats,'epochs',epochs,'kind',kind,'target_name',target_name,'dn',dn,'de',de,'dz',dz,
       'z_raw',z_raw,'geoid_n',geoid_n,'height_src',height_src,
+      'geom',geom,'feature',feature,'n_raw',n_raw,'e_raw',e_raw,
       'measured_at',measured_at,'created_at',created_at) order by created_at)
     from (select * from survey.points where job_id = p_job and (p_since is null or created_at > p_since)
           order by created_at limit 20000) q), '[]'::json);

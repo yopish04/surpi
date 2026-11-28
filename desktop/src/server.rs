@@ -195,6 +195,10 @@ pub struct Srv {
     pub job_geoid_mode: usize, // 0 bilinear, 1 quadratic, 2 bicubic spline
     pub bm_rows: Vec<(String, String)>,
     pub job_vertical: Option<Value>,
+    // horizontal local calibration: (point measured by a rover, local N, local E)
+    pub cal_rows: Vec<(String, String, String)>,
+    pub cal_fix_scale: bool,
+    pub job_horizontal: Option<Value>,
 }
 
 impl Srv {
@@ -250,6 +254,9 @@ impl Srv {
             job_geoid_mode: 2,
             bm_rows: vec![(String::new(), String::new())],
             job_vertical: None,
+            cal_rows: vec![(String::new(), String::new(), String::new())],
+            cal_fix_scale: false,
+            job_horizontal: None,
         }
     }
 
@@ -593,6 +600,120 @@ pub fn vertical_fit(n: &[f64], e: &[f64], h_meas: &[f64], h_known: &[f64]) -> Op
     Some(f)
 }
 
+/// Horizontal local calibration, the same rule as the rover app (2D similarity, 4 parameters):
+/// N = N0 + a·(n − n0) − b·(e − e0),  E = E0 + b·(n − n0) + a·(e − e0),  a = s·cos θ, b = s·sin θ.
+/// One control point gives a shift only; two or more also rotation and scale (least squares).
+#[derive(Clone, Debug)]
+pub struct HFit {
+    pub n0: f64,
+    pub e0: f64,
+    pub big_n0: f64,
+    pub big_e0: f64,
+    pub a: f64,
+    pub b: f64,
+    pub res_n: Vec<f64>,
+    pub res_e: Vec<f64>,
+    pub rms: f64,
+}
+
+impl HFit {
+    pub fn apply(&self, n: f64, e: f64) -> (f64, f64) {
+        let (dn, de) = (n - self.n0, e - self.e0);
+        (self.big_n0 + self.a * dn - self.b * de, self.big_e0 + self.b * dn + self.a * de)
+    }
+    pub fn scale_ppm(&self) -> f64 {
+        (self.a.hypot(self.b) - 1.0) * 1e6
+    }
+    pub fn rot_deg(&self) -> f64 {
+        self.b.atan2(self.a).to_degrees()
+    }
+}
+
+pub fn helmert_fit(n: &[f64], e: &[f64], big_n: &[f64], big_e: &[f64], fix_scale: bool) -> Option<HFit> {
+    let k = n.len();
+    if k == 0 || e.len() != k || big_n.len() != k || big_e.len() != k {
+        return None;
+    }
+    let kf = k as f64;
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / kf;
+    let mut f = HFit { n0: mean(n), e0: mean(e), big_n0: mean(big_n), big_e0: mean(big_e), a: 1.0, b: 0.0, res_n: vec![], res_e: vec![], rms: 0.0 };
+    if k >= 2 {
+        let (mut sxx, mut sa, mut sb) = (0.0, 0.0, 0.0);
+        for i in 0..k {
+            let (dn, de, d_n, d_e) = (n[i] - f.n0, e[i] - f.e0, big_n[i] - f.big_n0, big_e[i] - f.big_e0);
+            sxx += dn * dn + de * de;
+            sa += dn * d_n + de * d_e;
+            sb += dn * d_e - de * d_n;
+        }
+        if sxx > 1e-6 {
+            if fix_scale {
+                let t = sb.atan2(sa);
+                f.a = t.cos();
+                f.b = t.sin();
+            } else {
+                f.a = sa / sxx;
+                f.b = sb / sxx;
+            }
+        }
+    }
+    let mut ss = 0.0;
+    for i in 0..k {
+        let (qn, qe) = f.apply(n[i], e[i]);
+        f.res_n.push(big_n[i] - qn);
+        f.res_e.push(big_e[i] - qe);
+        ss += (big_n[i] - qn).powi(2) + (big_e[i] - qe).powi(2);
+    }
+    f.rms = (ss / kf).sqrt();
+    Some(f)
+}
+
+/// Length of a polyline [(n, e)]; closed adds the closing side.
+pub fn poly_length(v: &[(f64, f64)], closed: bool) -> f64 {
+    let mut s: f64 = v.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    if closed && v.len() > 2 {
+        s += (v[0].0 - v[v.len() - 1].0).hypot(v[0].1 - v[v.len() - 1].1);
+    }
+    s
+}
+
+/// Area of a polygon [(n, e)], m².
+pub fn poly_area(v: &[(f64, f64)]) -> f64 {
+    if v.len() < 3 {
+        return 0.0;
+    }
+    let mut s = 0.0;
+    for i in 0..v.len() {
+        let (p, q) = (v[i], v[(i + 1) % v.len()]);
+        s += p.1 * q.0 - q.1 * p.0;
+    }
+    s.abs() / 2.0
+}
+
+/// GNSS grid coordinates of a measured point before any local calibration.
+pub fn raw_ne(p: &Value) -> (f64, f64) {
+    let n = p["n_raw"].as_f64().or(p["n"].as_f64()).unwrap_or(f64::NAN);
+    let e = p["e_raw"].as_f64().or(p["e"].as_f64()).unwrap_or(f64::NAN);
+    (n, e)
+}
+
+/// Lines and polygons measured by the rovers: (rover, name, "line"|"polygon", vertices) in recording order.
+pub fn features(points: &[Value]) -> Vec<(String, String, String, Vec<(f64, f64)>)> {
+    let mut out: Vec<(String, String, String, Vec<(f64, f64)>)> = Vec::new();
+    for p in points {
+        let g = p["geom"].as_str().unwrap_or("point");
+        if g != "line" && g != "polygon" {
+            continue;
+        }
+        let (rover, name) = (p["rover"].as_str().unwrap_or("").to_string(), p["feature"].as_str().unwrap_or("").to_string());
+        let (Some(n), Some(e)) = (p["n"].as_f64(), p["e"].as_f64()) else { continue };
+        match out.iter_mut().find(|f| f.0 == rover && f.1 == name && f.2 == g) {
+            Some(f) => f.3.push((n, e)),
+            None => out.push((rover, name, g.to_string(), vec![(n, e)])),
+        }
+    }
+    out
+}
+
 /// GGA quality code (as stored by the rovers) to a label.
 pub fn solution_label(q: i64) -> &'static str {
     match q {
@@ -617,6 +738,25 @@ mod tests {
         let hk: Vec<f64> = (0..4).map(|i| hm[i] + 0.35 + 20e-6 * (n[i] - 1150.0) - 10e-6 * (e[i] - 2275.0)).collect();
         let f = vertical_fit(&n, &e, &hm, &hk).unwrap();
         assert!((f.north_ppm - 20.0).abs() < 1e-6 && (f.east_ppm + 10.0).abs() < 1e-6 && f.rms < 1e-9);
+    }
+    #[test]
+    fn helmert_four_parameters() {
+        let (s, t) = (1.000085_f64, 0.35_f64.to_radians());
+        let gn = [9301000.0, 9301250.0, 9300800.0, 9301100.0];
+        let ge = [701000.0, 701300.0, 701150.0, 700700.0];
+        let (mut ln, mut le) = (vec![], vec![]);
+        for i in 0..4 {
+            let (dn, de) = (gn[i] - 9301000.0, ge[i] - 701000.0);
+            ln.push(5000.0 + s * (t.cos() * dn - t.sin() * de));
+            le.push(3000.0 + s * (t.sin() * dn + t.cos() * de));
+        }
+        let f = helmert_fit(&gn, &ge, &ln, &le, false).unwrap();
+        assert!((f.scale_ppm() - 85.0).abs() < 1e-3 && (f.rot_deg() - 0.35).abs() < 1e-7 && f.rms < 1e-6);
+        let one = helmert_fit(&[100.0], &[200.0], &[110.5], &[190.25], false).unwrap();
+        let (a, b) = one.apply(150.0, 260.0);
+        assert!((a - 160.5).abs() < 1e-9 && (b - 250.25).abs() < 1e-9);
+        let sq = [(0.0, 0.0), (0.0, 10.0), (20.0, 10.0), (20.0, 0.0)];
+        assert!((poly_area(&sq) - 200.0).abs() < 1e-9 && (poly_length(&sq, true) - 60.0).abs() < 1e-9);
     }
     #[test]
     fn base64_round_trip() {

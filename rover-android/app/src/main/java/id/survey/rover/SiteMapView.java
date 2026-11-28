@@ -26,6 +26,7 @@ public class SiteMapView extends View {
     public List<JSONObject> design = new ArrayList<>();
     public List<JSONObject> lines = new ArrayList<>();
     public JSONArray points = new JSONArray();
+    public List<Engine.Feature> feats = new ArrayList<>();
     public String target;                     // design point name, or null
     public String targetLine;                 // design line name, or null
     public boolean follow = true;
@@ -121,6 +122,22 @@ public class SiteMapView extends View {
             c.drawPath(p, design1);
             if (d.optString("name").equals(target)) c.drawCircle(x, y, 12 * dp, design1);
             if (scale > 1.2f || design.size() < 30) c.drawText(d.optString("name"), x + 9 * dp, y - 6 * dp, text);
+        }
+        // measured lines and polygons
+        Paint fl = new Paint(Paint.ANTI_ALIAS_FLAG); fl.setStyle(Paint.Style.STROKE); fl.setStrokeWidth(2.5f * dp); fl.setColor(0xFF436EEE);
+        Paint ff = new Paint(Paint.ANTI_ALIAS_FLAG); ff.setStyle(Paint.Style.FILL); ff.setColor(0x33436EEE);
+        text.setColor(0xFF436EEE);
+        for (Engine.Feature f : feats) {
+            if (f.v.size() < 2) continue;
+            Path p = new Path();
+            for (int i = 0; i < f.v.size(); i++) {
+                double[] q = f.v.get(i);
+                if (i == 0) p.moveTo(sx(q[1]), sy(q[0])); else p.lineTo(sx(q[1]), sy(q[0]));
+            }
+            if (f.geom.equals("polygon") && f.v.size() > 2) { p.close(); c.drawPath(p, ff); }
+            c.drawPath(p, fl);
+            double[] q0 = f.v.get(0);
+            c.drawText(f.name, sx(q0[1]) + 6 * dp, sy(q0[0]) - 8 * dp, text);
         }
         // measured points
         text.setColor(0xFF436EEE);

@@ -90,6 +90,31 @@ public class CoreTest {
         List<NtripClient.Mount> st = sourceTableTest();
         ok(st.size() == 2 && st.get(0).name.equals("CJKT") && st.get(1).format.startsWith("RTCM 3"), "sourcetable parsed");
 
+        // ---- horizontal local calibration (Helmert 4 parameters) ----
+        {
+            double hs = 1.000085, ht = Math.toRadians(0.35), hN0 = 5000, hE0 = 3000, hn0 = 9301000, he0 = 701000;
+            double[] gn = {9301000, 9301250, 9300800, 9301100}, ge = {701000, 701300, 701150, 700700};
+            double[] ln = new double[4], le = new double[4];
+            for (int i = 0; i < 4; i++) {
+                double dn = gn[i] - hn0, de = ge[i] - he0;
+                ln[i] = hN0 + hs * (Math.cos(ht) * dn - Math.sin(ht) * de);
+                le[i] = hE0 + hs * (Math.sin(ht) * dn + Math.cos(ht) * de);
+            }
+            Helmert2D h = Helmert2D.fit(gn, ge, ln, le, false);
+            ok(Math.abs(h.scalePpm() - 85) < 1e-3 && Math.abs(h.rotationDeg() - 0.35) < 1e-7 && h.rms < 1e-6, "Helmert 4 param, 4 titik");
+            double[] hq = h.apply(9301500, 701500);
+            double hdn = 500, hde = 500;
+            ok(Math.abs(hq[0] - (hN0 + hs * (Math.cos(ht) * hdn - Math.sin(ht) * hde))) < 1e-6
+                    && Math.abs(hq[1] - (hE0 + hs * (Math.sin(ht) * hdn + Math.cos(ht) * hde))) < 1e-6, "Helmert terapkan ke titik baru");
+            Helmert2D one = Helmert2D.fit(new double[]{100}, new double[]{200}, new double[]{110.5}, new double[]{190.25}, false);
+            double[] hr = one.apply(150, 260);
+            ok(Math.abs(hr[0] - 160.5) < 1e-9 && Math.abs(hr[1] - 250.25) < 1e-9, "Helmert 1 titik = geser saja");
+            Helmert2D fx = Helmert2D.fit(gn, ge, ln, le, true);
+            ok(Math.abs(fx.scale() - 1) < 1e-12 && Math.abs(fx.rotationDeg() - 0.35) < 1e-6, "Helmert skala tetap 1");
+            double[][] sq = {{0, 0}, {0, 10}, {20, 10}, {20, 0}};
+            ok(Math.abs(Helmert2D.area(sq) - 200) < 1e-9 && Math.abs(Helmert2D.length(sq, true) - 60) < 1e-9
+                    && Math.abs(Helmert2D.length(sq, false) - 40) < 1e-9, "luas & panjang poligon");
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }
