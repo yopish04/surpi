@@ -43,4 +43,5 @@ shot 21-cogo-luas       6 --es screen COGO --ei tool 12 --ez cogodemo true
 shot 22-cogo-bagi-luas  6 --es screen COGO --ei tool 13 --ez cogodemo true
 shot 23-cogo-volume     6 --es screen COGO --ei tool 14 --ez cogodemo true
 shot 24-cogo-tikungan   6 --es screen COGO --ei tool 18 --ez cogodemo true
+shot 25-pustaka-kode    4 --es screen CODES
 ls -la "$OUT"

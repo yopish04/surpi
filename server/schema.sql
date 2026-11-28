@@ -89,7 +89,9 @@ create table survey.job_files (
   job_id uuid not null references survey.jobs(id) on delete cascade,
   file_name text not null, mime text not null default 'application/octet-stream',
   size int not null, content_b64 text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  point_uid text,                                  -- photo of a measured point (set by the rover)
+  rover_name text
 );
 
 alter table survey.accounts enable row level security;
@@ -360,8 +362,26 @@ CREATE OR REPLACE FUNCTION public.list_files(p_token text, p_job uuid)
  RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'survey', 'extensions'
 AS $function$
 begin perform survey.auth(p_token);
-  return coalesce((select json_agg(json_build_object('id',id,'file_name',file_name,'mime',mime,'size',size,'created_at',created_at) order by created_at desc)
+  return coalesce((select json_agg(json_build_object('id',id,'file_name',file_name,'mime',mime,'size',size,'created_at',created_at,
+      'point_uid',point_uid,'rover',rover_name) order by created_at desc)
     from survey.job_files where job_id = p_job), '[]'::json);
+end $function$;
+
+-- a rover attaches a photo to one of its points; sending the same photo again does nothing
+CREATE OR REPLACE FUNCTION public.rover_add_photo(p_token text, p_job uuid, p_point_uid text, p_name text, p_b64 text)
+ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'survey', 'extensions'
+AS $function$
+declare a survey.accounts; fid uuid; sz int;
+begin a := survey.auth(p_token, 'rover');
+  if not exists (select 1 from survey.jobs where id = p_job) then raise exception 'Pekerjaan tidak ditemukan'; end if;
+  if coalesce(p_point_uid,'') = '' or coalesce(p_name,'') = '' then raise exception 'Foto tanpa titik'; end if;
+  sz := (length(p_b64) * 3) / 4;
+  if sz > 3 * 1024 * 1024 then raise exception 'Foto terlalu besar (maks 3 MB)'; end if;
+  select id into fid from survey.job_files where job_id = p_job and point_uid = p_point_uid and file_name = p_name;
+  if fid is not null then return fid; end if;
+  insert into survey.job_files(job_id, file_name, mime, size, content_b64, point_uid, rover_name)
+  values (p_job, p_name, 'image/jpeg', sz, p_b64, p_point_uid, a.name) returning id into fid;
+  return fid;
 end $function$;
 
 CREATE OR REPLACE FUNCTION public.get_file(p_token text, p_id uuid)
@@ -386,7 +406,7 @@ do $$ declare f record; begin
              'admin_list_accounts','list_jobs','admin_save_job','admin_delete_job','rover_push_status','list_rover_status',
              'rover_add_points','list_points','admin_delete_points','admin_put_design_points','list_design_points',
              'admin_delete_design_points','admin_put_design_line','list_design_lines','admin_delete_design_line',
-             'admin_put_file','list_files','get_file','admin_delete_file') loop
+             'admin_put_file','list_files','get_file','admin_delete_file','rover_add_photo') loop
     execute format('revoke all on function %s from public', f.sig);
     execute format('grant execute on function %s to anon, authenticated', f.sig);
   end loop; end $$;

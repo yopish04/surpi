@@ -20,7 +20,7 @@ public final class Icons {
 
     public enum G {
         RECEIVER, NTRIP, FOLDER, POINTS, EXPORT, FILE, KEY, GEAR, PIN, STAKE, LINE, CHECKLIST,
-        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, LAYERS, ROAD, CALC, ANGLE, BISECT, PERP, OFFSETPT, EXTEND, DIVIDE, CROSS, POLAR, FWD, DISTX, AREACUT, VOLUME, GLOBE, SCALE, CURVE, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
+        GEOID, ANTENNA, INVERSE, CONVERT, CALIB, POLYGON, LAYERS, ROAD, TAG, CAMERA, CALC, ANGLE, BISECT, PERP, OFFSETPT, EXTEND, DIVIDE, CROSS, POLAR, FWD, DISTX, AREACUT, VOLUME, GLOBE, SCALE, CURVE, SAT, INFO, CMD, SYNC, PROJECT_TAB, DEVICE_TAB, SURVEY_TAB, TOOLS_TAB
     }
 
     public static final int[] BLUE = {0xFF4CC8FF, 0xFF1E96EE};
@@ -166,6 +166,18 @@ public final class Icons {
                     c.drawCircle(x(16), y(80), d(10), solid); c.drawCircle(x(84), y(20), d(10), solid);
                     c.drawLine(x(26), y(72), x(72), y(30), line);
                     c.drawLine(x(16), y(20), x(16), y(50), line); c.drawLine(x(16), y(20), x(30), y(34), line);
+                    break;
+                case TAG: {
+                    Path t = new Path();
+                    t.moveTo(x(12), y(16)); t.lineTo(x(52), y(16)); t.lineTo(x(88), y(52)); t.lineTo(x(52), y(88)); t.lineTo(x(12), y(48)); t.close();
+                    c.drawPath(t, line);
+                    c.drawCircle(x(32), y(36), d(7), solid);
+                    break;
+                }
+                case CAMERA:
+                    c.drawRoundRect(r(8, 28, 92, 84), d(10), d(10), line);
+                    c.drawRect(r(34, 16, 62, 28), solid);
+                    c.drawCircle(x(50), y(56), d(17), line);
                     break;
                 case CALC:
                     c.drawRoundRect(r(20, 8, 80, 92), d(8), d(8), line);

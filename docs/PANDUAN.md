@@ -74,6 +74,18 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
     (kanan +, kiri −) dan kemiringan melintang (%) → tombol **◀ STA / Terdekat / STA ▶** memilih titik target.
     Layar menunjukkan Maju/Mundur, Ke kanan/Ke kiri, Gali/Timbun, dan jarak; hasil direkam dengan nama STA.
 
+13. **Alat hitung (tab Alat)**: kalkulator, azimut & jarak, sudut dua garis, garis bagi sudut, titik ke garis,
+    titik offset, perpanjangan garis, bagi sama, perpotongan garis, sudut & jarak, perpotongan ke muka (α, β),
+    perpotongan jarak (L1, L2), luas & keliling, bagi luas (sejajar sisi / berputar di titik), volume galian/timbunan
+    (TIN terhadap tinggi acuan), konversi BLH/XYZ/NEZ, jarak geodesi (Vincenty), faktor skala grid → ground,
+    tikungan jalan (Full Circle / Spiral–Circle–Spiral, Bina Marga), dan cek geoid. Titik bisa diketik, dipilih dari
+    titik HP/desain (**Pilih**), atau posisi sekarang (**GPS**). Sudut boleh desimal atau "45 30 15".
+    Titik hasil bisa **Simpan** (jenis *hitung*) dan ikut terkirim ke server.
+14. **Pustaka kode**: *Proyek → Pustaka Kode*. Di Ukur Titik, tombol **▾** di samping Kode memilih kode; kode jenis
+    Garis/Poligon langsung mengubah mode ukur. Drafter bisa membuat pustaka kode per pekerjaan (*Pekerjaan → Pustaka kode*).
+15. **Foto titik**: tombol **Foto** di Ukur Titik (untuk titik terakhir) atau ketuk titik di *Titik Ukur* → kamera / galeri.
+    Foto diperkecil (maks 1600 px) dan dikirim ke server saat sinkron; drafter membukanya dengan tombol **Foto n** di *Titik Ukur*.
+
 **Kalibrasi lokal untuk semua rover**: drafter mengisinya di *Pekerjaan → Kalibrasi lokal horizontal*
 (nama titik ikat yang diukur rover + N/E lokal, atau kosongkan bila titik ikat sudah jadi titik desain)
 → **Hitung kalibrasi** → **Simpan pekerjaan**. Kalibrasi dari drafter selalu didahulukan daripada kalibrasi di HP.

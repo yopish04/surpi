@@ -138,6 +138,8 @@ pub enum Tag {
     TokenReset(String),
     JobSaved,
     FileDownloaded(std::path::PathBuf),
+    /// Downloaded and opened with the default program (point photos).
+    FileOpen(std::path::PathBuf),
 }
 
 pub type Inbox = Arc<Mutex<Vec<(Tag, Result<Value, String>)>>>;
@@ -199,6 +201,8 @@ pub struct Srv {
     pub cal_rows: Vec<(String, String, String)>,
     pub cal_fix_scale: bool,
     pub job_horizontal: Option<Value>,
+    /// Code library of the job: (code, description, 0 point / 1 line / 2 polygon).
+    pub code_rows: Vec<(String, String, usize)>,
 }
 
 impl Srv {
@@ -257,6 +261,7 @@ impl Srv {
             cal_rows: vec![(String::new(), String::new(), String::new())],
             cal_fix_scale: false,
             job_horizontal: None,
+            code_rows: Vec::new(),
         }
     }
 
@@ -279,6 +284,15 @@ impl Srv {
 
     /// Like `call`, but writes the downloaded file to `path`.
     pub fn download_file(&mut self, id: &str, path: std::path::PathBuf) {
+        self.download(id, path, false);
+    }
+
+    /// Download a file and open it with the default program (photos).
+    pub fn download_and_open(&mut self, id: &str, path: std::path::PathBuf) {
+        self.download(id, path, true);
+    }
+
+    fn download(&mut self, id: &str, path: std::path::PathBuf, open: bool) {
         let cfg = self.cfg.clone();
         let inbox = self.inbox.clone();
         let id = id.to_string();
@@ -294,7 +308,7 @@ impl Srv {
                 Ok(Value::Null)
             });
             if let Ok(mut q) = inbox.lock() {
-                q.push((Tag::FileDownloaded(path), r));
+                q.push((if open { Tag::FileOpen(path) } else { Tag::FileDownloaded(path) }, r));
             }
         });
     }
@@ -427,6 +441,14 @@ impl Srv {
                     self.call(Tag::Jobs, "list_jobs", json!({}));
                 }
                 (Tag::FileDownloaded(p), Ok(_)) => toasts.push(format!("Tersimpan: {}", p.display())),
+                (Tag::FileOpen(p), Ok(_)) => {
+                    let opened = if cfg!(windows) {
+                        std::process::Command::new("explorer").arg(&p).spawn().is_ok()
+                    } else {
+                        std::process::Command::new("xdg-open").arg(&p).spawn().is_ok()
+                    };
+                    toasts.push(if opened { format!("Foto dibuka: {}", p.display()) } else { format!("Tersimpan: {}", p.display()) });
+                }
                 (_, Err(e)) => toasts.push(format!("Gagal: {e}")),
                 _ => {}
             }

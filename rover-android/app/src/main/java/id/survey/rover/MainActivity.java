@@ -61,13 +61,13 @@ import id.survey.rover.core.NtripClient;
 public class MainActivity extends Activity {
 
     enum S {
-        MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP,
+        MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP, CODES,
         CONNECT, NTRIP, GPS, CMD, ANTENNA,
         SURVEY, STAKE, STAKE_LINE, STAKE_ROAD, LIMITS, HEIGHT, CALIB,
         COGO
     }
 
-    private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4, REQ_OPEN_DXF = 5;
+    private static final int REQ_PERM = 1, REQ_SAVE_CSV = 2, REQ_SAVE_FILE = 3, REQ_OPEN_GEOID = 4, REQ_OPEN_DXF = 5, REQ_CAMERA = 6, REQ_PICK_PHOTO = 7;
     static final int TITLE = 0xFF333333, TITLE_TEXT = 0xFFE5E9EC, PAGE = 0xFFF2F3F5, INK = 0xFF323232,
             BLUE = 0xFF436EEE, GREEN = 0xFF1E8E3E, RED = 0xFFD03030, ORANGE = 0xFFE08A00, MUTED = 0xFF70747A, LINE = 0xFFC9CACB;
 
@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private byte[] pendingFile;
     private String stakeTarget, stakeLine;
     private int cogoTool = 0;
+    private JSONObject photoPoint, lastRecorded;
 
     // ---------------- set-up ----------------
     @Override protected void onCreate(Bundle b) {
@@ -201,6 +202,7 @@ public class MainActivity extends Activity {
             case LIMITS: return "Syarat Rekam";
             case HEIGHT: return "Tinggi & Geoid";
             case BASEMAP: return "Peta Latar (DXF)";
+            case CODES: return "Pustaka Kode";
             case STAKE_ROAD: return "Stakeout Jalan";
             case CALIB: return "Kalibrasi Lokal";
             default: return "";
@@ -241,6 +243,7 @@ public class MainActivity extends Activity {
                 l.add(new Item("Kalibrasi Lokal", Icons.G.CALIB, Icons.BLUE, () -> open(S.CALIB)));
                 l.add(new Item("Titik Ukur", Icons.G.POINTS, Icons.BLUE, () -> open(S.POINTS)));
                 l.add(new Item("Peta Latar (DXF)", Icons.G.LAYERS, Icons.BLUE, () -> open(S.BASEMAP)));
+                l.add(new Item("Pustaka Kode", Icons.G.TAG, Icons.BLUE, () -> open(S.CODES)));
                 l.add(new Item("Ekspor Data", Icons.G.EXPORT, Icons.BLUE, this::exportMenu));
                 l.add(new Item("File dari Drafter", Icons.G.FILE, Icons.BLUE, () -> open(S.FILES)));
                 l.add(new Item("Sinkron Sekarang", Icons.G.SYNC, Icons.BLUE, this::syncNow));
@@ -468,6 +471,7 @@ public class MainActivity extends Activity {
             case HEIGHT: pageHeight(); break;
             case CALIB: pageCalib(); break;
             case BASEMAP: pageBasemap(); break;
+            case CODES: pageCodes(); break;
             case COGO: {
                 CogoPages cp = new CogoPages(this);
                 cp.show(cogoTool);
@@ -519,15 +523,17 @@ public class MainActivity extends Activity {
             section("Garis & poligon");
             for (Engine.Feature f : fs) text(featureText(f), 14, INK, false);
         }
-        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ")");
+        section("Titik di HP (" + (eng.s.jobName.isEmpty() ? "tanpa pekerjaan" : eng.s.jobName) + ") · ketuk titik untuk foto");
         if (a.length() == 0) text("Belum ada titik.", 14, MUTED, false);
         for (int i = a.length() - 1; i >= 0 && i >= a.length() - 200; i--) {
             JSONObject p = a.optJSONObject(i);
-            TextView t = text(String.format(Locale.US, "%s %s  %s\nN %.3f  E %.3f  Z %.3f · %s · %d ep",
-                    p.optBoolean("synced") ? "✓" : "↑", p.optString("name"), p.optString("code"),
-                    p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), Nmea.qualityLabel(p.optInt("solution")), p.optInt("epochs")),
+            int nph = eng.photos(p.optString("uid")).size();
+            TextView t = text(String.format(Locale.US, "%s %s  %s%s\nN %.3f  E %.3f  Z %.3f · %s · %d ep",
+                    p.optBoolean("synced") ? "✓" : "↑", p.optString("name"), p.optString("code"), nph > 0 ? "  [foto " + nph + "]" : "",
+                    p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), p.optString("kind").equals("hitung") ? "hitung" : Nmea.qualityLabel(p.optInt("solution")), p.optInt("epochs")),
                     13, p.optBoolean("synced") ? INK : ORANGE, false);
             t.setTypeface(Typeface.MONOSPACE);
+            t.setOnClickListener(v -> photoMenu(p));
         }
     }
 
@@ -903,6 +909,8 @@ public class MainActivity extends Activity {
         LinearLayout r1 = row();
         EditText name = inlineEdit(r1, "Nama", eng.nextName(), TXT, 1);
         EditText code = inlineEdit(r1, "  Kode", "", TXT, 1);
+        Button codeBtn = styled("▾", 0xFF606A78);
+        r1.addView(codeBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
         RadioGroup type = new RadioGroup(this);
         type.setOrientation(LinearLayout.HORIZONTAL);
         String[] types = {"Titik", "Garis", "Poligon"};
@@ -949,6 +957,21 @@ public class MainActivity extends Activity {
             finfo.setText(hit == null ? fn + ": belum ada titik" : featureText(hit));
         });
         geomUi.run();
+        codeBtn.setOnClickListener(v -> {
+            List<JSONObject> cs = eng.codes();
+            String[] its = new String[cs.size()];
+            for (int i = 0; i < cs.size(); i++) {
+                String g = cs.get(i).optString("geom", "point");
+                its[i] = cs.get(i).optString("code") + "  —  " + cs.get(i).optString("desc") + (g.equals("line") ? "  (garis)" : g.equals("polygon") ? "  (poligon)" : "");
+            }
+            new AlertDialog.Builder(this).setTitle("Pilih kode").setItems(its, (d, w) -> {
+                JSONObject c = cs.get(w);
+                code.setText(c.optString("code"));
+                String g = c.optString("geom", "point");
+                int want = g.equals("line") ? 1 : g.equals("polygon") ? 2 : 0;
+                if (want != type.getCheckedRadioButtonId() - 100) type.check(100 + want);
+            }).show();
+        });
         final boolean demoAuto = Demo.allowed(this) && getIntent() != null && getIntent().getBooleanExtra("autodemo", false);
 
         LinearLayout r2 = row();
@@ -958,6 +981,13 @@ public class MainActivity extends Activity {
         rec.setPadding(dp(8), 0, 0, 0);
         r2.addView(rec, new LinearLayout.LayoutParams(0, -2, 1.4f));
         live.add(() -> rec.setText(eng.recording() || eng.autoOn() ? "● " + eng.recordState() : eng.recordState()));
+        Button photoBtn = styled("Foto", 0xFF606A78);
+        photoBtn.setTextSize(13);
+        r2.addView(photoBtn, new LinearLayout.LayoutParams(dp(72), dp(40)));
+        photoBtn.setOnClickListener(v -> {
+            if (lastRecorded == null) { toast("Rekam titik dulu; foto menempel pada titik terakhir"); return; }
+            photoMenu(lastRecorded);
+        });
 
         // automatic recording
         LinearLayout r3 = row();
@@ -979,6 +1009,7 @@ public class MainActivity extends Activity {
                 eng.s.lim.epochs, eng.s.lim.maxHrms, eng.s.lim.maxVrms));
 
         Engine.RecordDone done = (p, err) -> runOnUiThread(() -> {
+            lastRecorded = p;
             last.setText(String.format(Locale.US, "%s tersimpan%s · N %.3f E %.3f Z %.3f · %d epoch",
                     p.optString("name"), p.optString("feature").isEmpty() ? "" : " (" + p.optString("feature") + ")",
                     p.optDouble("n"), p.optDouble("e"), p.optDouble("z"), p.optInt("epochs")));
@@ -1034,6 +1065,84 @@ public class MainActivity extends Activity {
             autoVal.setText("1");
             recBtn.performClick();
         }
+    }
+
+    // ---------------- code library ----------------
+    private void pageCodes() {
+        text("Kode dipilih di Ukur Titik dengan tombol ▾. Kode berjenis Garis/Poligon langsung mengubah mode ukur sehingga titik-titiknya tersambung. Kode dari drafter berlaku untuk semua rover; kode buatan sendiri hanya di HP ini.", 13, MUTED, false);
+        section("Tambah kode di HP ini");
+        LinearLayout r = row();
+        EditText c = inlineEdit(r, "Kode", "", TXT, 1);
+        EditText d = inlineEdit(r, " Keterangan", "", TXT, 1.6f);
+        RadioGroup g = new RadioGroup(this);
+        g.setOrientation(LinearLayout.HORIZONTAL);
+        String[] gs = {"Titik", "Garis", "Poligon"};
+        for (int i = 0; i < gs.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(gs[i]); rb.setTextColor(INK); rb.setId(400 + i);
+            g.addView(rb, new RadioGroup.LayoutParams(0, -2, 1));
+        }
+        g.check(400);
+        content.addView(g, new LinearLayout.LayoutParams(-1, -2));
+        button("Tambah kode", BLUE, v -> {
+            String cc = c.getText().toString().trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
+            if (cc.isEmpty()) { toast("Isi kode"); return; }
+            eng.addPhoneCode(cc, d.getText().toString().trim(), new String[]{"point", "line", "polygon"}[g.getCheckedRadioButtonId() - 400]);
+            render();
+        });
+        section("Daftar kode");
+        for (JSONObject k : eng.codes()) {
+            String geom = k.optString("geom", "point");
+            String src = k.optString("src");
+            TextView t = text(String.format(Locale.US, "%-10s %s%s\n%s", k.optString("code"), geom.equals("line") ? "garis" : geom.equals("polygon") ? "poligon" : "titik",
+                    src.equals("job") ? " · dari drafter" : src.equals("phone") ? " · HP ini (ketuk untuk hapus)" : " · bawaan", k.optString("desc")), 14,
+                    src.equals("job") ? BLUE : INK, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setPadding(0, dp(6), 0, dp(6));
+            if (src.equals("phone")) t.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Hapus kode " + k.optString("code") + "?")
+                    .setPositiveButton("Hapus", (dd, w) -> { eng.removePhoneCode(k.optString("code")); render(); })
+                    .setNegativeButton("Batal", null).show());
+        }
+    }
+
+    // ---------------- point photos ----------------
+    private void photoMenu(JSONObject p) {
+        List<java.io.File> ph = eng.photos(p.optString("uid"));
+        List<String> its = new ArrayList<>();
+        its.add("Ambil foto (kamera)");
+        its.add("Pilih foto dari galeri");
+        for (int i = 0; i < ph.size(); i++) its.add("Lihat foto " + (i + 1));
+        new AlertDialog.Builder(this).setTitle("Foto titik " + p.optString("name")).setItems(its.toArray(new String[0]), (d, w) -> {
+            photoPoint = p;
+            if (w == 0) {
+                Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                eng.cameraFile().delete();
+                Uri u = PhotoProvider.uri(eng.cameraFile());
+                i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, u);
+                i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setClipData(android.content.ClipData.newRawUri("foto", u));
+                try { startActivityForResult(i, REQ_CAMERA); } catch (Exception x) { toast("Tidak ada aplikasi kamera"); }
+            } else if (w == 1) {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.setType("image/*");
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                startActivityForResult(i, REQ_PICK_PHOTO);
+            } else {
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(PhotoProvider.uri(ph.get(w - 2)), "image/jpeg");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(i); } catch (Exception x) { toast("Tidak ada aplikasi untuk membuka foto"); }
+            }
+        }).show();
+    }
+
+    private void attachPhoto(Work read) {
+        final JSONObject p = photoPoint;
+        if (p == null) return;
+        background("Menyimpan foto…", () -> eng.addPhoto(p, (byte[]) read.run()), r -> {
+            toast("Foto " + r + " tersimpan untuk " + p.optString("name") + (eng.s.token.isEmpty() ? "" : "; dikirim ke server saat sinkron"));
+            if (screen() == S.POINTS) render();
+        });
     }
 
     // ---------------- base map ----------------
@@ -1427,7 +1536,7 @@ public class MainActivity extends Activity {
 
     // ---------------- actions ----------------
     private void syncNow() {
-        background("Sinkron…", () -> { eng.flushQueue(); eng.refreshDesign(); return null; }, r -> { toast("Sinkron selesai · " + eng.syncState()); render(); });
+        background("Sinkron…", () -> { eng.flushQueue(); eng.flushPhotos(); eng.refreshDesign(); return null; }, r -> { toast("Sinkron selesai · " + eng.syncState()); render(); });
     }
 
     private void exportMenu() {
@@ -1461,6 +1570,20 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_CAMERA && res == RESULT_OK) {
+            attachPhoto(() -> java.nio.file.Files.readAllBytes(eng.cameraFile().toPath()));
+            return;
+        }
+        if (req == REQ_PICK_PHOTO && res == RESULT_OK && data != null && data.getData() != null) {
+            final Uri u = data.getData();
+            attachPhoto(() -> {
+                try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                    if (in == null) throw new java.io.IOException("foto tidak bisa dibuka");
+                    return Geoid.readAll(in);
+                }
+            });
+            return;
+        }
         if (req == REQ_OPEN_DXF && res == RESULT_OK && data != null && data.getData() != null) {
             final Uri u = data.getData();
             String nm = "peta.dxf";

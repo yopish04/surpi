@@ -797,6 +797,144 @@ public final class Engine {
         return sb.toString();
     }
 
+    // ---------- code library ----------
+    static final String[][] DEFAULT_CODES = {
+            {"PATOK", "Patok / titik kontrol", "point"}, {"BM", "Benchmark", "point"}, {"AS_JLN", "As jalan", "line"},
+            {"TEPI_JLN", "Tepi perkerasan jalan", "line"}, {"BAHU_JLN", "Bahu jalan", "line"}, {"SALURAN", "Saluran / drainase", "line"},
+            {"PAGAR", "Pagar", "line"}, {"SUNGAI", "Tepi sungai", "line"}, {"BANGUNAN", "Bangunan", "polygon"},
+            {"BATAS", "Batas bidang", "polygon"}, {"KOLAM", "Kolam / genangan", "polygon"}, {"POHON", "Pohon", "point"},
+            {"TIANG", "Tiang listrik / telepon", "point"}, {"GORONG", "Gorong-gorong", "point"}, {"SPOT", "Titik tinggi (topo)", "point"}};
+
+    /** Codes of the job (from the drafter) first, then this phone's own codes, else the built-in list. Each: {code, desc, geom, src}. */
+    public synchronized List<JSONObject> codes() {
+        List<JSONObject> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        try {
+            JSONArray jc = new JSONObject(s.jobCoord == null || s.jobCoord.isEmpty() ? "{}" : s.jobCoord).optJSONArray("codes");
+            if (jc != null) for (int i = 0; i < jc.length(); i++) {
+                JSONObject c = jc.optJSONObject(i);
+                if (c != null && seen.add(c.optString("code"))) out.add(new JSONObject(c.toString()).put("src", "job"));
+            }
+        } catch (Exception ignored) {}
+        JSONArray mine = readArray(file("codes.json"));
+        for (int i = 0; i < mine.length(); i++) {
+            JSONObject c = mine.optJSONObject(i);
+            if (c != null && seen.add(c.optString("code"))) {
+                try { out.add(new JSONObject(c.toString()).put("src", "phone")); } catch (JSONException ignored) {}
+            }
+        }
+        if (out.isEmpty()) for (String[] d : DEFAULT_CODES) {
+            try { out.add(new JSONObject().put("code", d[0]).put("desc", d[1]).put("geom", d[2]).put("src", "default")); } catch (JSONException ignored) {}
+        }
+        return out;
+    }
+
+    public synchronized void addPhoneCode(String code, String desc, String geom) {
+        JSONArray a = readArray(file("codes.json")), keep = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!code.equals(a.optJSONObject(i).optString("code"))) keep.put(a.optJSONObject(i));
+        try { keep.put(new JSONObject().put("code", code).put("desc", desc).put("geom", geom)); } catch (JSONException ignored) {}
+        writeArray(file("codes.json"), keep);
+    }
+
+    public synchronized void removePhoneCode(String code) {
+        JSONArray a = readArray(file("codes.json")), keep = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!code.equals(a.optJSONObject(i).optString("code"))) keep.put(a.optJSONObject(i));
+        writeArray(file("codes.json"), keep);
+    }
+
+    public synchronized String geomOfCode(String code) {
+        for (JSONObject c : codes()) if (c.optString("code").equalsIgnoreCase(code)) return c.optString("geom", "point");
+        return null;
+    }
+
+    // ---------- point photos ----------
+    File photosDir() {
+        File d = new File(ctx.getFilesDir(), "photos");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    /** Where the camera app writes a new picture (served by PhotoProvider). */
+    public File cameraFile() { return new File(photosDir(), "camera.jpg"); }
+
+    public synchronized List<File> photos(String uid) {
+        List<File> out = new ArrayList<>();
+        File[] fs = photosDir().listFiles((d, n) -> n.startsWith(uid + "_") && n.endsWith(".jpg"));
+        if (fs != null) { java.util.Arrays.sort(fs); java.util.Collections.addAll(out, fs); }
+        return out;
+    }
+
+    public synchronized int pendingPhotos() { return readArray(file("photo_queue.json")).length(); }
+
+    /**
+     * Attach a picture to a point: turned upright (EXIF), scaled to at most 1600 px, saved as JPEG and
+     * queued for the server. Returns the number of photos of the point.
+     */
+    public int addPhoto(JSONObject point, byte[] data) throws IOException {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        if (o.outWidth <= 0) throw new IOException("Bukan file gambar");
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2;
+        android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+        o2.inSampleSize = sample;
+        android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+        if (bm == null) throw new IOException("Gambar tidak bisa dibaca");
+        int rot = 0;
+        try {
+            android.media.ExifInterface ex = new android.media.ExifInterface(new java.io.ByteArrayInputStream(data));
+            int or = ex.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL);
+            rot = or == android.media.ExifInterface.ORIENTATION_ROTATE_90 ? 90 : or == android.media.ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                    : or == android.media.ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+        } catch (Exception ignored) {}
+        float sc = Math.min(1f, 1600f / Math.max(bm.getWidth(), bm.getHeight()));
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postScale(sc, sc);
+        m.postRotate(rot);
+        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), m, true);
+        String uid = point.optString("uid");
+        File f;
+        int n;
+        synchronized (this) {
+            n = photos(uid).size() + 1;
+            f = new File(photosDir(), uid + "_" + n + ".jpg");
+        }
+        try (FileOutputStream fo = new FileOutputStream(f)) { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fo); }
+        synchronized (this) {
+            JSONArray q = readArray(file("photo_queue.json"));
+            try {
+                q.put(new JSONObject().put("uid", uid).put("job_id", point.optString("job_id")).put("file", f.getName())
+                        .put("name", point.optString("name").replaceAll("[^A-Za-z0-9._+-]", "_") + "_" + n + ".jpg"));
+            } catch (JSONException ignored) {}
+            writeArray(file("photo_queue.json"), q);
+        }
+        return n;
+    }
+
+    /** Send queued photos; a photo waits until its point has a job. */
+    public void flushPhotos() throws IOException {
+        JSONArray q;
+        synchronized (this) { q = readArray(file("photo_queue.json")); }
+        if (q.length() == 0 || s.token.isEmpty()) return;
+        java.util.Set<String> done = new java.util.HashSet<>();
+        for (int i = 0; i < q.length(); i++) {
+            JSONObject e = q.optJSONObject(i);
+            if (e.optString("job_id").isEmpty()) continue;
+            File f = new File(photosDir(), e.optString("file"));
+            if (!f.exists()) { done.add(e.optString("file")); continue; }
+            String b64 = android.util.Base64.encodeToString(Files.readAllBytes(f.toPath()), android.util.Base64.NO_WRAP);
+            api().call("rover_add_photo", ServerApi.p("p_job", e.optString("job_id"), "p_point_uid", e.optString("uid"),
+                    "p_name", e.optString("name"), "p_b64", b64));
+            done.add(e.optString("file"));
+        }
+        synchronized (this) {
+            JSONArray now = readArray(file("photo_queue.json")), keep = new JSONArray();
+            for (int i = 0; i < now.length(); i++) if (!done.contains(now.optJSONObject(i).optString("file"))) keep.put(now.optJSONObject(i));
+            writeArray(file("photo_queue.json"), keep);
+        }
+    }
+
     /** A line or polygon measured on this phone, vertices in recording order. */
     public static final class Feature {
         public String name, geom;
@@ -1155,12 +1293,13 @@ public final class Engine {
                     if (!s.token.isEmpty()) {
                         pushStatus();
                         flushQueue();
+                        flushPhotos();
                         long now = System.currentTimeMillis();
                         if (now - lastDesign > 60000) { refreshDesign(); lastDesign = now; }
                         ensureJobGeoid();
                         lastSyncOkMs = now;
-                        int pend = pendingCount();
-                        syncState = pend == 0 ? "Sinkron OK" : pend + " titik menunggu upload";
+                        int pend = pendingCount(), ph = pendingPhotos();
+                        syncState = pend == 0 && ph == 0 ? "Sinkron OK" : (pend > 0 ? pend + " titik " : "") + (ph > 0 ? ph + " foto " : "") + "menunggu upload";
                     } else {
                         syncState = "Token belum diisi";
                     }

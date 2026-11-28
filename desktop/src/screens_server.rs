@@ -297,6 +297,16 @@ impl App {
         if let Some(h) = &self.srv.job_horizontal {
             v["horizontal"] = h.clone();
         }
+        let codes: Vec<Value> = self
+            .srv
+            .code_rows
+            .iter()
+            .filter(|c| !c.0.trim().is_empty())
+            .map(|c| json!({ "code": c.0.trim(), "desc": c.1.trim(), "geom": ["point", "line", "polygon"][c.2.min(2)] }))
+            .collect();
+        if !codes.is_empty() {
+            v["codes"] = Value::Array(codes);
+        }
         v
     }
 
@@ -387,6 +397,14 @@ impl App {
                 self.srv.bm_rows.push((String::new(), String::new()));
             }
             self.srv.job_horizontal = if c["horizontal"].is_object() { Some(c["horizontal"].clone()) } else { None };
+            self.srv.code_rows = c["codes"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|q| (s(q, "code"), s(q, "desc"), match q["geom"].as_str().unwrap_or("point") { "line" => 1, "polygon" => 2, _ => 0 }))
+                        .collect()
+                })
+                .unwrap_or_default();
             self.srv.cal_fix_scale = c["horizontal"]["fix_scale"].as_bool().unwrap_or(false);
             self.srv.cal_rows = c["horizontal"]["points"]
                 .as_array()
@@ -490,6 +508,8 @@ impl App {
         ui.add_space(8.0);
         self.srv_job_horizontal(ui);
         ui.add_space(8.0);
+        self.srv_job_codes(ui);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             if primary(ui, "Simpan pekerjaan").clicked() {
                 if self.srv.job_name.trim().is_empty() {
@@ -513,6 +533,7 @@ impl App {
                 self.srv.bm_rows = vec![(String::new(), String::new())];
                 self.srv.job_horizontal = None;
                 self.srv.cal_rows = vec![(String::new(), String::new(), String::new())];
+                self.srv.code_rows.clear();
             }
         });
     }
@@ -693,6 +714,50 @@ impl App {
             } else {
                 self.toast("Isi minimal 1 BM yang sudah diukur");
             }
+        }
+    }
+
+    /// Code library of the job: rovers pick codes from it; a line / polygon code switches the rover to that geometry.
+    fn srv_job_codes(&mut self, ui: &mut egui::Ui) {
+        let mut remove: Option<usize> = None;
+        card(ui, |ui| {
+            section(ui, "Pustaka kode (dipakai semua rover di pekerjaan ini)");
+            ui.label(RichText::new("Kode jenis Garis/Poligon membuat rover otomatis menyambung titik-titiknya. Kosongkan bila rover cukup memakai daftar kode bawaannya.").color(MUTED).size(13.0));
+            egui::Grid::new("coderows").striped(true).num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+                for h in ["Kode", "Keterangan", "Jenis", ""] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for (i, row) in self.srv.code_rows.iter_mut().enumerate() {
+                    ui.add(egui::TextEdit::singleline(&mut row.0).desired_width(140.0).hint_text("TEPI_JLN"));
+                    ui.add(egui::TextEdit::singleline(&mut row.1).desired_width(240.0).hint_text("Tepi perkerasan jalan"));
+                    egui::ComboBox::from_id_salt(("codegeom", i)).selected_text(["Titik", "Garis", "Poligon"][row.2.min(2)]).show_ui(ui, |ui| {
+                        for (k, label) in ["Titik", "Garis", "Poligon"].iter().enumerate() {
+                            ui.selectable_value(&mut row.2, k, *label);
+                        }
+                    });
+                    if ui.small_button("Hapus").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("+ Baris kode").clicked() {
+                    self.srv.code_rows.push((String::new(), String::new(), 0));
+                }
+                if self.srv.code_rows.is_empty() && ui.button("Isi contoh kode umum").clicked() {
+                    for (c, d, g) in [("PATOK", "Patok / titik kontrol", 0), ("BM", "Benchmark", 0), ("AS_JLN", "As jalan", 1), ("TEPI_JLN", "Tepi perkerasan", 1),
+                        ("SALURAN", "Saluran / drainase", 1), ("PAGAR", "Pagar", 1), ("BANGUNAN", "Bangunan", 2), ("BATAS", "Batas bidang", 2),
+                        ("POHON", "Pohon", 0), ("TIANG", "Tiang listrik / telepon", 0), ("SPOT", "Titik tinggi (topo)", 0)] {
+                        self.srv.code_rows.push((c.into(), d.into(), g));
+                    }
+                }
+                ui.label(RichText::new("Tersimpan saat pekerjaan disimpan.").color(MUTED).size(12.5));
+            });
+        });
+        if let Some(i) = remove {
+            self.srv.code_rows.remove(i);
         }
     }
 
@@ -960,15 +1025,29 @@ impl App {
         }
         ui.add_space(6.0);
         let mut del: Option<String> = None;
+        let mut open_photos: Vec<(String, String)> = Vec::new();
         card(ui, |ui| {
             egui::ScrollArea::both().max_height(520.0).auto_shrink([false, true]).show(ui, |ui| {
-                egui::Grid::new("srvpts").striped(true).num_columns(15).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for h in ["Nama", "Kode", "Rover", "Jenis", "Garis/Poligon", "N", "E", "Z", "Solusi", "HRMS", "VRMS", "Epoch", "Target dN/dE/dZ", "Waktu", ""] {
+                egui::Grid::new("srvpts").striped(true).num_columns(16).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for h in ["Foto", "Nama", "Kode", "Rover", "Jenis", "Garis/Poligon", "N", "E", "Z", "Solusi", "HRMS", "VRMS", "Epoch", "Target dN/dE/dZ", "Waktu", ""] {
                         ui.label(RichText::new(h).strong());
                     }
                     ui.end_row();
                     for p in rows.iter().rev().take(1000) {
                         let q = p["solution"].as_i64().unwrap_or(0);
+                        let uid = s(p, "uid");
+                        let photos: Vec<(String, String)> = self
+                            .srv
+                            .files
+                            .iter()
+                            .filter(|f| !uid.is_empty() && f["point_uid"].as_str() == Some(uid.as_str()))
+                            .map(|f| (s(f, "id"), s(f, "file_name")))
+                            .collect();
+                        if photos.is_empty() {
+                            ui.label("");
+                        } else if ui.small_button(format!("Foto {}", photos.len())).on_hover_text("Unduh dan buka foto titik ini").clicked() {
+                            open_photos.extend(photos);
+                        }
                         ui.label(s(p, "name"));
                         ui.label(s(p, "code"));
                         ui.label(s(p, "rover"));
@@ -1002,6 +1081,10 @@ impl App {
             });
             ui.checkbox(&mut self.srv.allow_delete, "Izinkan tombol hapus");
         });
+        for (id, name) in open_photos {
+            let path = model::exports_dir().join("foto").join(&name);
+            self.srv.download_and_open(&id, path);
+        }
         if let Some(id) = del {
             self.srv.points.retain(|p| p["id"].as_str() != Some(id.as_str()));
             self.srv.call(Tag::Done("Titik dihapus".into()), "admin_delete_points", json!({ "p_ids": [id] }));
