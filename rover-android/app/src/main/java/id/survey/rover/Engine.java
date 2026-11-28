@@ -116,6 +116,11 @@ public final class Engine {
     }
 
     // ---------- persistence ----------
+    /** A float preference as the decimal the user typed (0.03, not 0.029999999329447746). */
+    private double pf(String key, float dflt) {
+        return Double.parseDouble(Float.toString(prefs.getFloat(key, dflt)));
+    }
+
     public synchronized void load() {
         s.serverUrl = prefs.getString("serverUrl", Defaults.SERVER_URL);
         s.token = prefs.getString("token", "");
@@ -132,20 +137,20 @@ public final class Engine {
         s.ntripUser = prefs.getString("ntripUser", "");
         s.ntripPass = prefs.getString("ntripPass", "");
         s.ntripAuto = prefs.getBoolean("ntripAuto", false);
-        s.antHeight = prefs.getFloat("antHeight", 1.8f);
-        s.antPco = prefs.getFloat("antPco", 0f);
+        s.antHeight = pf("antHeight", 1.8f);
+        s.antPco = pf("antPco", 0f);
         s.heightMode = prefs.getInt("heightMode", prefs.getBoolean("heightMsl", true) ? H_RECEIVER : H_ELLIPSOID);
         s.geoidFile = prefs.getString("geoidFile", "");
         s.geoidInterp = prefs.getInt("geoidInterp", 2);
-        s.stakeTol = prefs.getFloat("stakeTol", 0.02f);
+        s.stakeTol = pf("stakeTol", 0.02f);
         s.pointPrefix = prefs.getString("pointPrefix", "P");
         s.nextIndex = prefs.getInt("nextIndex", 1);
         s.lim.fixedOnly = prefs.getBoolean("fixedOnly", true);
-        s.lim.maxHrms = prefs.getFloat("maxHrms", 0.03f);
-        s.lim.maxVrms = prefs.getFloat("maxVrms", 0.05f);
-        s.lim.maxPdop = prefs.getFloat("maxPdop", 4f);
+        s.lim.maxHrms = pf("maxHrms", 0.03f);
+        s.lim.maxVrms = pf("maxVrms", 0.05f);
+        s.lim.maxPdop = pf("maxPdop", 4f);
         s.lim.minSats = prefs.getInt("minSats", 7);
-        s.lim.maxAge = prefs.getFloat("maxAge", 10f);
+        s.lim.maxAge = pf("maxAge", 10f);
         s.lim.requireGst = prefs.getBoolean("requireGst", false);
         s.lim.epochs = prefs.getInt("epochs", 5);
     }
