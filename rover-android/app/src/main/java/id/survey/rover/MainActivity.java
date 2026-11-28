@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
 
     enum S {
         MAIN, JOB, POINTS, FILES, ACCOUNT, ABOUT, BASEMAP, CODES,
-        CONNECT, NTRIP, GPS, CMD, ANTENNA, RXMODE, RAWLOG,
+        CONNECT, NTRIP, GPS, CMD, ANTENNA, RXMODE, RAWLOG, RXCHECK, BRANDS,
         SURVEY, STAKE, STAKE_LINE, STAKE_ROAD, LIMITS, HEIGHT, CALIB,
         COGO
     }
@@ -215,6 +215,8 @@ public class MainActivity extends Activity {
             case ANTENNA: return "Antena";
             case RXMODE: return "Mode Receiver & Base";
             case RAWLOG: return "Rekam Statik";
+            case RXCHECK: return "Cek Data Receiver";
+            case BRANDS: return "Panduan Merek Receiver";
             case SURVEY: return "Ukur Titik";
             case STAKE: return "Stakeout Titik";
             case STAKE_LINE: return "Stakeout Garis";
@@ -273,6 +275,8 @@ public class MainActivity extends Activity {
                 l.add(new Item("Koneksi Receiver", Icons.G.RECEIVER, Icons.GRAY, () -> open(S.CONNECT)));
                 l.add(new Item("CORS / NTRIP", Icons.G.NTRIP, Icons.BLUE, () -> open(S.NTRIP)));
                 l.add(new Item("Status GPS", Icons.G.SAT, Icons.BLUE, () -> open(S.GPS)));
+                l.add(new Item("Cek Data Receiver", Icons.G.CHECKLIST, Icons.GREEN, () -> open(S.RXCHECK)));
+                l.add(new Item("Panduan Merek", Icons.G.INFO, Icons.BLUE, () -> open(S.BRANDS)));
                 l.add(new Item("Perintah Receiver", Icons.G.CMD, Icons.BLUE, () -> open(S.CMD)));
                 l.add(new Item("Antena", Icons.G.ANTENNA, Icons.BLUE, () -> open(S.ANTENNA)));
                 l.add(new Item("Mode Receiver & Base", Icons.G.TRIPOD, Icons.ORANGE, () -> open(S.RXMODE)));
@@ -490,6 +494,8 @@ public class MainActivity extends Activity {
             case ANTENNA: pageAntenna(); break;
             case RXMODE: pageRxMode(); break;
             case RAWLOG: pageRawLog(); break;
+            case RXCHECK: pageRxCheck(); break;
+            case BRANDS: pageBrands(); break;
             case LIMITS: pageLimits(); break;
             case HEIGHT: pageHeight(); break;
             case CALIB: pageCalib(); break;
@@ -1107,6 +1113,70 @@ public class MainActivity extends Activity {
         sp.setSelection(Math.max(0, Math.min(items.size() - 1, sel)));
         content.addView(sp);
         return sp;
+    }
+
+    private void pageRxCheck() {
+        text("Memeriksa apa yang benar-benar dikirim receiver: kalimat NMEA dan lajunya, ketelitian (GST), dan apakah koreksi dari HP dipakai. Berlaku untuk semua merek (CHC, Hi-Target, eSurvey, FOIF, Toknav, dll.).", 13, MUTED, false);
+        TextView res = liveText(15, INK, false);
+        TextView raw = liveText(12.5f, MUTED, false);
+        raw.setTypeface(Typeface.MONOSPACE);
+        live.add(() -> {
+            java.util.Map<String, long[]> st = eng.nmea.stats();
+            List<String[]> r = id.survey.rover.core.RxCheck.check(st, System.currentTimeMillis(), eng.nmea.snapshot(), eng.bin.otherBinary(),
+                    eng.ntrip.isRunning() ? eng.ntrip.bytesReceived() : 0, eng.bin.counts());
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(eng.btState() + "\n\n");
+            for (String[] x : r) {
+                int start = sb.length();
+                String mark = x[0].equals("OK") ? "✓ " : x[0].equals("MASALAH") ? "✗ " : "! ";
+                sb.append(mark).append(x[1]).append("\n");
+                int col = x[0].equals("OK") ? GREEN : x[0].equals("MASALAH") ? RED : ORANGE;
+                sb.setSpan(new android.text.style.ForegroundColorSpan(col), start, start + 2, 0);
+            }
+            res.setText(sb);
+            StringBuilder t = new StringBuilder("Kalimat diterima:\n");
+            for (java.util.Map.Entry<String, long[]> e : st.entrySet())
+                t.append(String.format(Locale.US, "  %-8s %-3s %6d×  %s\n", e.getKey(), eng.nmea.talker(e.getKey()), e.getValue()[0],
+                        Double.isNaN(id.survey.rover.core.RxCheck.rate(e.getValue())) ? "" : String.format(Locale.US, "%.1f Hz", id.survey.rover.core.RxCheck.rate(e.getValue()))));
+            t.append(String.format(Locale.US, "NMEA rusak %d · RTCM keluar %d · biner pabrik %d B", eng.nmea.badCount(), eng.bin.frames(), eng.bin.otherBinary()));
+            raw.setText(t.toString());
+        });
+        button("Mulai hitung ulang", 0xFF606A78, v -> { eng.nmea.resetStats(); eng.bin.reset(); });
+        button("Panduan mengatur receiver per merek", BLUE, v -> open(S.BRANDS));
+    }
+
+    private void pageBrands() {
+        String[][] brands = {
+                {"Langkah umum (semua merek)",
+                        "1. Sambungkan HP ke WiFi receiver, lalu buka Web UI-nya di browser (alamat ada di manual/label receiver), atau pakai aplikasi bawaannya.\n"
+                                + "2. Mode kerja: Rover. Sumber koreksi (datalink): pilih Bluetooth / controller / \"PDA network\" bila koreksi NTRIP dari aplikasi ini; pilih modem internal atau radio bila receiver mengambil koreksi sendiri.\n"
+                                + "3. Output NMEA ke port Bluetooth: GGA, GSA, GSV, GST, RMC, 1 Hz. Simpan.\n"
+                                + "4. Tutup aplikasi bawaan (Bluetooth receiver hanya melayani satu aplikasi), hubungkan di sini, lalu buka Cek Data Receiver.\n"
+                                + "5. Base dan statik diatur lewat Web UI / aplikasi bawaan. Tilt (IMU) memakai protokol pabrik sehingga tidak tersedia di sini: pakai tongkat tegak dengan nivo."},
+                {"eSurvey (E100/E300/E500/E600/E800)",
+                        "Web UI receiver punya menu NMEA Message untuk mengirim NMEA lewat Bluetooth atau port 5-pin; mode kerja (base/rover/static) juga diatur di sana. Aplikasi bawaannya SurPad."},
+                {"CHC / CHCNAV (i50, i73, i83, i90…)",
+                        "Bisa diatur lewat web browser (termasuk menu Bluetooth) dan mendukung output NMEA-0183. Aplikasi bawaannya LandStar. Atur sumber koreksi ke controller/Bluetooth bila NTRIP dari aplikasi ini."},
+                {"Hi-Target (V90, V200, vRTK, iRTK…)",
+                        "Punya Web UI dan disebut kompatibel dengan software pihak ketiga; output NMEA-0183. Di Hi-Survey, output GGA kadang mati bawaan: pastikan GGA aktif. Pilih jaringan HP (Phone Network) bila koreksi dari aplikasi ini."},
+                {"FOIF (A60, A70, A90…)",
+                        "Diatur lewat WiFi Web UI atau FOIF Pad/FieldGenius. Papan GNSS-nya beragam (mis. Hemisphere P40 atau Trimble BD990 pada A90); aktifkan output NMEA ke Bluetooth."},
+                {"Toknav (T5, T10Pro, T20Pro…)",
+                        "Ikuti langkah umum: aktifkan output NMEA ke Bluetooth lewat aplikasi/Web UI bawaannya, lalu periksa di Cek Data Receiver."},
+                {"Receiver dengan chip u-blox F9P atau Unicore UM980",
+                        "Bisa diatur langsung dari aplikasi ini: Perangkat → Mode Receiver & Base."}};
+        for (String[] b : brands) {
+            section(b[0]);
+            text(b[1], 14, INK, false);
+        }
+        section("Buka Web UI receiver");
+        text("Sambungkan WiFi HP ke hotspot receiver dulu.", 13, MUTED, false);
+        EditText ip = edit("Alamat Web UI", eng.s.tcpAddr.isEmpty() ? "192.168.1.1" : eng.s.tcpAddr.split(":")[0], TXT | InputType.TYPE_TEXT_VARIATION_URI);
+        button("Buka di browser", BLUE, v -> {
+            String a = ip.getText().toString().trim();
+            if (a.isEmpty()) return;
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(a.startsWith("http") ? a : "http://" + a))); }
+            catch (Exception x) { toast("Tidak ada browser"); }
+        });
     }
 
     private TextView rxStatusView;

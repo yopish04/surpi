@@ -70,12 +70,26 @@ public final class Nmea {
     private final Map<String, Integer> gsvCounts = new HashMap<>();
     private Listener listener;
     private long goodSentences = 0, badSentences = 0;
+    /** Per sentence type ("GGA", "GST", ... or the full name of proprietary "$P..." sentences): {count, first ms, last ms}. */
+    private final Map<String, long[]> stats = new java.util.TreeMap<>();
+    private final Map<String, String> talkers = new HashMap<>();
 
     public void setListener(Listener l) { listener = l; }
 
     public synchronized Fix snapshot() { return fix.copy(); }
 
     public synchronized long goodCount() { return goodSentences; }
+
+    /** Sentence type → {count, first ms, last ms} since the start. */
+    public synchronized Map<String, long[]> stats() {
+        Map<String, long[]> c = new java.util.TreeMap<>();
+        for (Map.Entry<String, long[]> e : stats.entrySet()) c.put(e.getKey(), e.getValue().clone());
+        return c;
+    }
+
+    public synchronized String talker(String type) { String t = talkers.get(type); return t == null ? "" : t; }
+
+    public synchronized void resetStats() { stats.clear(); talkers.clear(); goodSentences = 0; badSentences = 0; }
     public synchronized long badCount() { return badSentences; }
 
     /** Feed raw bytes from the receiver. */
@@ -109,10 +123,15 @@ public final class Nmea {
         }
         String[] f = body.split(",", -1);
         if (f[0].length() < 5) return false;
-        String type = f[0].substring(f[0].length() - 3);
+        String type = f[0].startsWith("P") ? f[0] : f[0].substring(f[0].length() - 3);
         Fix snap = null;
         synchronized (this) {
             goodSentences++;
+            long now = System.currentTimeMillis();
+            long[] st = stats.get(type);
+            if (st == null) { st = new long[]{0, now, now}; stats.put(type, st); }
+            st[0]++; st[2] = now;
+            if (!f[0].startsWith("P")) talkers.put(type, f[0].substring(0, f[0].length() - 3));
             switch (type) {
                 case "GGA": gga(f, s); snap = fix.copy(); break;
                 case "GST": gst(f); break;

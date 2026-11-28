@@ -97,6 +97,11 @@ Token drafter dan rover diberikan terpisah (tidak ada di repo). Rover baru dibua
     ke HP; ubah ke RINEX dengan RTKLIB `convbin` dan olah di RTKPOST (gratis, open source).
 18. **Receiver WiFi/TCP**: *Koneksi Receiver → Receiver lewat WiFi / TCP* (alamat:port), juga untuk server RTKLIB `str2str`.
 
+19. **Cek Data Receiver** (*Perangkat*): untuk merek apa pun (CHC, Hi-Target, eSurvey, FOIF, Toknav…) — menampilkan
+    kalimat NMEA yang benar-benar masuk dan lajunya, apakah GST/GSA ada, apakah koreksi NTRIP dari HP dipakai receiver
+    (umur koreksi), dan apakah receiver malah mengirim data biner format pabrik. **Panduan Merek** berisi langkah
+    mengatur tiap merek lewat Web UI / aplikasi bawaannya dan tombol membuka Web UI receiver.
+
 Pengujian receiver: semua 77 kunci konfigurasi u-blox dicocokkan otomatis dengan pustaka open-source **pyubx2**
 di setiap build (pengujian ini menemukan dan memperbaiki 4 nomor kunci posisi base yang salah). Di emulator,
 aplikasi disambungkan ke receiver u-blox tiruan (pyubx2/pyrtcm) dan caster tiruan: perintah survey-in diterima,

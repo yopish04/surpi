@@ -20,7 +20,7 @@ public final class Rtcm3 {
     private final byte[] buf = new byte[1100];
     private int n = 0, need = 0, kind = 0;     // kind 1 = RTCM, 2 = UBX
     private final Map<Integer, Long> counts = new TreeMap<>();
-    private long frames = 0, bad = 0;
+    private long frames = 0, bad = 0, otherBinary = 0;
 
     public Rtcm3(Listener l) { listener = l; }
 
@@ -44,6 +44,7 @@ public final class Rtcm3 {
             if (n == 0) {
                 if (b == 0xD3) { kind = 1; buf[n++] = (byte) b; }
                 else if (b == 0xB5) { kind = 2; buf[n++] = (byte) b; }
+                else if (b >= 0x80 || (b < 0x20 && b != '\r' && b != '\n' && b != '\t')) otherBinary++;
                 continue;
             }
             buf[n++] = (byte) b;
@@ -89,5 +90,7 @@ public final class Rtcm3 {
     public synchronized Map<Integer, Long> counts() { return new TreeMap<>(counts); }
     public synchronized long frames() { return frames; }
     public synchronized long bad() { return bad; }
-    public synchronized void reset() { counts.clear(); frames = 0; bad = 0; }
+    /** Binary bytes outside RTCM / UBX frames: a receiver sending its own proprietary format. */
+    public synchronized long otherBinary() { return otherBinary; }
+    public synchronized void reset() { counts.clear(); frames = 0; bad = 0; otherBinary = 0; }
 }

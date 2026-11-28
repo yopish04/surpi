@@ -281,6 +281,19 @@ public class CoreTest {
                 Files.write(Paths.get(System.getenv("UBX_DUMP")), sb.toString().getBytes(StandardCharsets.UTF_8));
             }
         }
+        // ---- receiver data check (any brand) ----
+        {
+            Nmea rcNm = new Nmea();
+            rcNm.handle("$GNGGA,123519,0612.009,S,10649.000,E,5,18,0.9,12.4,M,27.5,M,,*79");
+            rcNm.handle("$GNGSA,A,3,02,05,07,09,13,15,18,20,21,26,29,30,1.4,0.7,1.2*26");
+            Map<String, long[]> rcSt = rcNm.stats();
+            long rcNow = System.currentTimeMillis();
+            List<String[]> rcR = RxCheck.check(rcSt, rcNow, rcNm.snapshot(), 0, 5000, null);
+            String rcAll = ""; for (String[] x : rcR) rcAll += x[0] + ":" + x[1] + "\n";
+            ok(rcAll.contains("OK:GGA") && rcAll.contains("PERINGATAN:GST tidak ada") && rcAll.contains("MASALAH:Koreksi NTRIP dari HP sudah dikirim"), "cek receiver: GGA ada, GST tidak, koreksi tidak dipakai");
+            List<String[]> rcR2 = RxCheck.check(new HashMap<>(), rcNow, null, 3000, 0, null);
+            ok(rcR2.size() == 1 && rcR2.get(0)[0].equals("MASALAH") && rcR2.get(0)[1].contains("biner format pabrik"), "cek receiver: data biner pabrik tanpa NMEA");
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }
