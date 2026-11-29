@@ -1,7 +1,0 @@
-/app/target/
-/target/
-/demo_data/
-*.pdb
-*.exe
-.vscode/
-.idea/
