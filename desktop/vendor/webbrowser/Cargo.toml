@@ -1,0 +1,9 @@
+[package]
+name = "webbrowser"
+version = "1.0.99"
+edition = "2021"
+description = "Local stand-in: opens a URL with the system's default handler (no shlwapi link)."
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"

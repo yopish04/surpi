@@ -1,0 +1,59 @@
+name: Rover APK (Android)
+
+on:
+  push:
+    paths: ['rover-android/**', '.github/workflows/rover-apk.yml']
+  pull_request:
+    paths: ['rover-android/**', '.github/workflows/rover-apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rover-android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Uji inti (NMEA, NTRIP, proyeksi, rata-rata epoch, COGO, DXF, UBX, RTCM)
+        run: |
+          mkdir -p /tmp/coretest
+          javac -d /tmp/coretest app/src/main/java/id/survey/rover/core/*.java tests/CoreTest.java
+          UBX_DUMP=/tmp/ubx_dump.txt java -cp /tmp/coretest CoreTest
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cocokkan perintah u-blox dengan pustaka open-source pyubx2
+        run: |
+          pip install pyubx2
+          python ../.github/scripts/check_ubx.py /tmp/ubx_dump.txt
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk SurveyRover-${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SurveyRover-APK
+          path: rover-android/SurveyRover-*.apk
+
+      - name: Lampirkan ke Release (hanya untuk tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rover-android/SurveyRover-*.apk

@@ -1,0 +1,20 @@
+# build output
+desktop/target/
+rover-android/.gradle/
+rover-android/build/
+rover-android/app/build/
+rover-android/local.properties
+*.apk
+*.exe
+build-log.txt
+build-status.txt
+
+# never commit secrets
+KREDENSIAL*.txt
+*.token
+.env
+
+# editors
+.idea/
+*.iml
+.vscode/
